@@ -1,0 +1,16 @@
+{
+  "blocked_commands": [
+    "rm -rf",
+    "shutdown",
+    "reboot",
+    "mkfs",
+    "dd if=",
+    "chmod 777 /",
+    "curl | sh",
+    "wget | sh",
+    ":(){ :|:& };:"
+  ],
+  "allowed_action_types":[
+    "bash", "file", "read", "write"
+  ]
+}
