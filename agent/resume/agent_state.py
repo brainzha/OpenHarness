@@ -6,6 +6,13 @@ agent/state.py 的简化引用版本，供 resume 模块内部使用。
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+@dataclass
+class InnerResult:
+    returncode: str
+    stdout: str 
+    stderr: str
+    execution_log : str
+    skipped: bool
 
 @dataclass
 class StepResult:

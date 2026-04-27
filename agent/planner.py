@@ -8,11 +8,12 @@ class Planner:
     
     def create_plan(self, goal: str):
         prompt = f"将任务拆解为步骤：{goal}"
+        print(f"create plan {prompt}")
         response = self.model.complete(
             system_prompt=self.model.PLAN_SYSTEM,
             user_message=goal
         )
-        
-        return [line.strip() for line in response.split("\n") if line.strip()]
+        # print(f"response {response}")
+        return response
     
     

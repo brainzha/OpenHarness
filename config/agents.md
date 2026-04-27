@@ -1,42 +1,28 @@
+# AGENTS.md
 
-# Agent 行为规范
- 
-## 开发规则
-1. 所有代码使用 TypeScript（strict 模式）
-2. 新功能必须配套单元测试
-3. 提交前运行 `npm test`
-4. 每完成一个任务更新 PROGRESS.json
-5. 组件使用函数式写法 + React Hooks
-6. CSS 使用 CSS Modules（*.module.css）
+## 技术栈
+- React 18 + TypeScript strict
+- Vite 构建
+- CSS Modules
+- Vitest 测试
+
+## 代码规范
+- 禁止使用 any
+- 组件必须有 Props 类型定义
+- 文件命名：PascalCase 组件，camelCase 工具函数
 
 ## 项目结构
-```
+根目录为：./webapp
 src/
-  components/   # React 组件
-  hooks/        # 自定义 Hook
-  api/          # API 请求层
-  types/        # TypeScript 类型定义
-```
-## Rule：禁止重复初始化已有项目
+  components/   # UI 组件
+  hooks/        # 自定义 Hooks
+  api/          # Mock API 层
+  types/        # 类型定义
 
-Failure:
-Agent 每次启动都重新 initialize，
-导致：
-
-- AGENTS.md 被覆盖
-- PROGRESS.json 丢失
-- Git 历史断裂
-- 重复执行旧任务
-
-Required:
-启动时必须：
-
-1. 检查 workspace 是否存在
-2. 若存在则进入 Resume 模式
-3. 若不存在才允许 Initialize
-
-Forbidden:
-直接调用 initialize()
+## 注意事项
+- 所有组件必须支持深色模式
+- 必须添加 ARIA 标签
+- localStorage key 统一使用 "Harness-Agent-" 前缀
 
 ## Rule: 所有长时间命令必须使用 timeout
 

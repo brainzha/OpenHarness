@@ -1,6 +1,6 @@
 from agent.agent import HarnessAgent
 from model.qwen import QwenModel
-from sandbox.runner import SandboxRunner
+from sandbox.sandbox import Sandbox
 from memory.store import MemoryStore
 from harness.loader import ConfigLoader
 
@@ -16,7 +16,7 @@ def main():
     model = QwenModel(model_name="qwen3.6-plus")
 
     # 3. 初始化沙箱
-    sandbox = SandboxRunner()
+    sandbox = Sandbox(False)
 
     # 4. 初始化 Memory
     memory = MemoryStore("memory/store.json")
@@ -32,11 +32,11 @@ def main():
     # 6. 执行任务
     # goal = input("请输入任务目标: ")
     goal = """\
-构建一个现代 Todo Web 应用，技术栈：React 18 + TypeScript + Vite：
+构建一个现代 Web 应用，技术栈：React 18 + TypeScript + Vite：
  
 功能需求：
 1. 用户认证（前端 mock：本地存储 token）
-2. Todo CRUD：创建、查看、编辑、删除
+2. CRUD：创建、查看、编辑、删除
 3. 按状态过滤（全部 / 未完成 / 已完成）
 4. 深色 / 浅色模式切换
 5. 拖拽排序（使用 HTML5 DnD API）
