@@ -30,4 +30,4 @@ class ActionExecutor:
         if self.use_docker:
             return self.docker.execute(command)
 
-        return self.runner.execute(command)
+        return self.runner.execute(command,cwd)

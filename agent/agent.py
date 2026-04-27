@@ -534,7 +534,7 @@ class HarnessAgent:
                 return  StepResult( step_id=idx,
                                     tool="sandbox",
                                     status="failed",
-                                    error=f"Step blocked by : {step_name} {result.stderr}"
+                                    error=f"Step blocked by : {result.stderr}"
                                     )
                
             return StepResult(step_id=idx,tool = "sandbox", status= "success")

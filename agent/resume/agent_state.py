@@ -8,11 +8,9 @@ from typing import Any, Dict, List, Optional
 
 @dataclass
 class InnerResult:
-    returncode: str
     stdout: str 
     stderr: str
-    execution_log : str
-    skipped: bool
+    returncode: str
 
 @dataclass
 class StepResult:

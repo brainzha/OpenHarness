@@ -44,9 +44,7 @@ class Sandbox:
             return InnerResult(
                 returncode = 0,
                 stdout = precondition_result,
-                stderr =  "",
-                execution_log = [],
-                skipped = True
+                stderr =  ""
             )
             
         files = action.get("files", [])
@@ -75,17 +73,17 @@ class Sandbox:
         # Step 2：再执行命令
         res = self.executor.execute_command(command,cwd)
         execution_log.append(res)
-        stdout_parts.append(res.get("stdout", ""))
-        if res.get("returncode", 1) != 0:
+        stdout_parts.append(res.stdout)
+        if res.returncode != 0:
             has_error = True
-            stderr_parts.append(res.get("stderr", ""))
+            stderr_parts.append(res.stderr)
 
         print(f"[Sandbox] execute_command execution_log {execution_log}")
 
         # 统一返回 dict，供 _build_step_result 使用
         return self.executor.runner._error_result(stdout ="\n".join(filter(None, stdout_parts)), 
                                                   stderr ="\n".join(filter(None, stderr_parts)),
-                                                  returncode = 1, execution_log = execution_log ) 
+                                                  returncode = 0) 
         
     def _check_precondition(self, action):
         """

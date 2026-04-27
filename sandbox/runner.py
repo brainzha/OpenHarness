@@ -73,7 +73,7 @@ class SandboxRunner:
                                     stderr = result.stderr.strip(),
                                     returncode = result.returncode)
 
-            print(f"[SandboxRunner] result: {response}")
+            print(f"[SandboxRunner] result: {result}")
 
             return response
 
@@ -145,13 +145,8 @@ class SandboxRunner:
     # ==================================================
 
     def _error_result(self, stdout, stderr,returncode):
-        InnerResult(
-                    stdout = stdout,
-                    stderr = stderr,
-                    returncode = returncode
+        
+        return InnerResult(stdout,
+                    stderr,
+                    returncode
                 )
-        result = InnerResult
-
-        print(f"[SandboxRunner] error: {result}")
-
-        return result
