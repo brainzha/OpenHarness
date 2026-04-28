@@ -1,12 +1,14 @@
 import time
 import uuid
 import json
+import os
 # 从不同的模块中导入所需的类
 from agent.planner import Planner
 from agent.action_planner import ActionPlanner
 from agent.resume.agent_state import AgentState
 from harness.policy import PolicyEngine
-from agent.resume import ResumeManager, ResumeMode, StepResult
+from dataclasses import dataclass, asdict
+from agent.resume import ResumeManager, ResumeMode, StepResult,InnerResult
 
 class HarnessAgent:
     """
@@ -64,28 +66,52 @@ class HarnessAgent:
             return
 
         if decision.mode == ResumeMode.PARTIAL_REPLAN:
+            """
+            注意：
+
+            PARTIAL_REPLAN 时：
+            必须重新让 Planner 生成：
+
+            Step + file_paths
+
+            而不是只生成 step
+            """
+
             self.state = decision.state
 
             remaining_goal = (
-                f"{goal} (继续从步骤 {decision.resume_from_step})"
+                f"{goal} "
+                f"(继续从步骤 {decision.resume_from_step})"
             )
 
-            new_steps = self.planner.create_plan(remaining_goal)
+            # 这里直接重新规划：
+            # 新 steps 已经包含 file_paths
+            new_steps = self.planner.create_plan(
+                remaining_goal
+            )
 
             self.state.full_plan = (
-                self.state.full_plan[:decision.resume_from_step]
+                self.state.full_plan[
+                    :decision.resume_from_step
+                ]
                 + new_steps
             )
 
-            self.state.current_step = decision.resume_from_step
+            self.state.current_step = (
+                decision.resume_from_step
+            )
+
             self.state.failed_steps.clear()
 
+            self.resume_manager.save()
+
             print(
-                f"[Agent] PARTIAL_REPLAN: "
-                f"{len(new_steps)} new steps "
-                f"from step {decision.resume_from_step}"
+                f"[Agent] PARTIAL_REPLAN "
+                f"from step "
+                f"{decision.resume_from_step}"
             )
             return
+
 
         # HARD_RESET
         self.state = AgentState(
@@ -186,8 +212,7 @@ class HarnessAgent:
         step_desc = step.get("description", "")
 
         print(f"\n========== Execute Step ==========")
-        print(f"[Step] id={step_id}")
-        print(f"[Step] name={step_name}")
+        print(f"[Step] name={step_name} id {step_id}")
 
         # -----------------------------------
         # Step 级 Policy Check
@@ -202,16 +227,15 @@ class HarnessAgent:
         print(f"[Agent] policy check: {policy_action}")
 
         if not self.policy.check(policy_action, self.state):
-            
+            step_result = StepResult(
+                                step_id=step_id,
+                                tool="policy",
+                                status="failed",
+                                error=f"Step blocked _execute_step : {step_result}"
+                            )
             self.state.failed_steps.append(step_result)
-            return StepResult(
-                step_id=step_id,
-                tool="policy",
-                status="failed",
-                error=f"Step blocked _execute_step : {step_result}"
-            )
+            return step_result
            
-
         print("[Policy] Passed")
 
         # -----------------------------------
@@ -225,38 +249,46 @@ class HarnessAgent:
             }
         )
 
-        # -----------------------------------
-        # 构造上下文
-        # -----------------------------------
-        workspace_tree = self.sandbox.get_workspace_tree()
-
-        context = self._build_context(
-            idx=idx,
-            workspace_tree=workspace_tree
+        file_paths = step.get(
+            "file_paths",
+            []
+        )
+        
+        print(
+            f"[Agent] stable file_paths: "
+            f"{file_paths}"
         )
 
-        # -----------------------------------
-        # 获取文件路径
-        # -----------------------------------
-        file_paths = self._generate_file_paths(step, context)
-
-        print(f"[Agent] file_paths: {file_paths}")
-
         if not file_paths:
-            step_result = StepResult(step_id=step_id,
-                        tool="planner",
-                        status="skipped",
-                        output="No files need generation"
-                    )
-            self.state.completed_steps.append(step_result)
+            step_result = StepResult(
+                step_id=step_id,
+                tool="planner",
+                status="skipped",
+                output="No files"
+            )
+
+            self.state.completed_steps.append(
+                step_result
+            )
+
             self.state.current_step += 1
 
             return step_result
-
+    
         # -----------------------------------
         # 遍历文件生成
         # -----------------------------------
         for file_path in file_paths:
+            # ====================================
+            # Skip existing file（关键）
+            # ====================================
+            if os.path.exists(file_path):
+                print(
+                    f"[Agent] skip existing file: "
+                    f"{file_path}"
+                )
+                continue
+            
             print(f"\n[Agent] generate file: {file_path}")
 
             workspace_tree = self.sandbox.get_workspace_tree()
@@ -272,56 +304,17 @@ class HarnessAgent:
             #   commands: [],
             #   summary: ""
             # }
-            task_result = self._generate_and_apply_file(
-                idx=idx,
+            step_result = self._generate_and_apply_file(
+                step=step,
                 file_path=file_path,
                 context=context
             )
 
-            print(f"[Agent] task_result: {task_result}")
+            print(f"[Agent] step_result: {step_result}")
 
-            if task_result.get("status") == "failed":
-                step_result = StepResult(
-                    step_id=step_id,
-                    tool="llm_generate",
-                    status="failed",
-                    error=task_result.get("error")
-                )
-
+            if step_result.status == "failed":
                 self.state.failed_steps.append(step_result)
-
                 return step_result
-
-            # -----------------------------------
-            # file_output -> Typed Actions
-            # -----------------------------------
-            actions = self._compile_task_result_to_actions(
-                task_result=task_result,
-                step=step
-            )
-
-            print(f"[Agent] compiled actions: {actions}")
-
-            # -----------------------------------
-            # 执行 Actions（原子执行）
-            # -----------------------------------
-            for action in actions:
-                print(f"[Agent] execute action: {action}")
-
-                result = self.sandbox.apply(action)
-
-                if result.get("returncode", 1) != 0:
-                    step_result = StepResult(
-                        step_id=step_id,
-                        tool=action.get("type", "unknown"),
-                        status="failed",
-                        output=result.get("stdout"),
-                        error=result.get("stderr")
-                    )
-
-                    self.state.failed_steps.append(step_result)
-
-                    return step_result
 
         # -----------------------------------
         # Step Success
@@ -340,36 +333,6 @@ class HarnessAgent:
 
         return step_result
 
-    def compile_task_result_to_actions(task_result, step):
-        """
-        将 LLM 输出的 file_output
-        转换成标准化 Typed Actions
-        """
-
-        actions = []
-
-        # 1. 文件写入动作
-        for file in task_result.get("files", []):
-            actions.append({
-                "type": "file_write",
-                "path": file["path"],
-                "content": file["content"],
-                "step_id": step["id"],
-                "step_name": step["name"]
-            })
-
-        # 2. bash 命令动作
-        for command in task_result.get("commands", []):
-            actions.append({
-                "type": "bash",
-                "command": command,
-                "cwd": ".",
-                "timeout": 300,
-                "step_id": step["id"],
-                "step_name": step["name"]
-            })
-
-        return actions
     def _build_context(self, idx, workspace_tree=""):
         """
         动态构建上下文（非常重要）
@@ -381,28 +344,27 @@ class HarnessAgent:
         4. 当前真实文件树（workspace tree）
         """
         print(f"[Agent] _build_context {workspace_tree}")
+        print(f"[Agent] state.completed_steps {self.state.completed_steps}")
         
         completed_steps = (
-            json.dumps(
-                self.state.completed_steps,
-                ensure_ascii=False,
-                indent=2
-            )
+            self.state.completed_steps
             if self.state.completed_steps
             else "无"
         )
-        workspace = ""
         if workspace_tree:
-            workspace = f"{workspace_tree}\
-                请基于以上完整上下文继续开发,\
-                不要重复创建已有文件，\
-                不要重复实现已有逻辑，\
-                不要一次性写完所有逻辑，每次实现一个文件，\
-                保持整个项目架构一致。"
+            workspace = f"""
+{workspace_tree}
+
+请基于已有项目继续开发：
+1. 不要重复创建已有文件
+2. 不要重复实现已有逻辑
+3. 每次只实现一个文件
+4. 保持整体架构一致
+"""
         else:
-           workspace = "当前为空项目，只返回需要创建的文件路径列表，\
-               并将文件放在./webapp目录下，不要输出content，只需要输出文件列表"
-        
+            workspace = """
+当前为空项目
+"""
         return f"""
     ## 项目规范（AGENTS.md）
     {self.agents_md}
@@ -417,27 +379,7 @@ class HarnessAgent:
     {workspace}
     """
 
-    def _generate_file_paths(self, step, context):
-        """
-        让 LLM 返回本步骤需要创建的文件路径列表
-        """
-    
-        task_description=(
-                f"任务：{step['description']}\n"
-                f"只返回需要创建的文件路径列表，所有文件都放到"
-                f"JSON数组格式"
-            )
-        print(f"generate file task {task_description}")
-        llm_output = self.model.execute_task(
-            task_description=task_description,
-            context=context,
-        )
-    
-        print(f"[LLM] file_paths raw: {llm_output}")
-
-        return json.loads(llm_output)
-
-    def _generate_and_apply_file(self, idx, file_path,context):
+    def _generate_and_apply_file(self,step, file_path,context):
         """
         生成单个文件内容并调用 Sandbox 写入
         """
@@ -446,9 +388,28 @@ class HarnessAgent:
 
         file_output = self.model.execute_task(
             task_description=(
-                f"只生成文件 {file_path} 的完整内容，"
-                f"JSON 格式："
-                f'{{"path":"{file_path}","content":"..."}}'
+                f"""
+                请只生成以下文件：
+
+                {file_path}
+
+                严格返回 JSON：
+
+                {{
+                "files": [
+                    {{
+                    "path": "{file_path}",
+                    "content": "完整文件内容"
+                    }}
+                ],
+                "commands": [],
+                "summary": "本次文件生成说明"
+                }}
+
+                禁止返回 path/content 单文件格式
+                禁止 markdown
+                禁止解释
+                """
             ),
             context = context
         )
@@ -458,18 +419,44 @@ class HarnessAgent:
         try:
             task_result = json.loads(file_output)
             print(f"[Agent] task_result {task_result}")
-            result = self.sandbox.apply(task_result)
+            # 编译成标准 Action
+            actions = (
+                self.action_planner
+                .compile_task_result_to_actions(
+                    task_result,
+                    step
+                )
+            )
+            print(f"[Agent] actions {actions}")
+            result = InnerResult()
+            result.returncode = 0
+            result.stdout = f"actions {actions}"
+            # Sandbox 执行
+            for action in actions:
+                print(f"[Agent] action {action}")
+                result = self.sandbox.apply(action)
 
+                if result.returncode != 0:
+                    
+                    return self._build_step_result(
+                                    idx=step.get("id"),
+                                    result=asdict(result)
+                                )
+                    
             return self._build_step_result(
-                idx=idx,
-                result=result
+                idx=step.get("id"),
+                result=asdict(result)
             )
 
         except Exception as e:
-            return {
-                "status": "failed",
-                "error": str(e)
-            }
+            return self._build_step_result(
+                idx=step.get("id"),
+                result={
+                        "returncode": 1,
+                        "stdout": "",
+                        "stderr": str(e)}
+            )
+             
 
     """
     =========================================================
@@ -501,10 +488,7 @@ class HarnessAgent:
 
         print(f"[Agent] step_result = {step_result}")
 
-        return {
-            "status": step_result.status,
-            "result": step_result
-        }
+        return step_result
         
     def _execute_action(self, idx, action):
         """
@@ -543,37 +527,6 @@ class HarnessAgent:
         return StepResult(step_id=idx,tool = "", status= "failed",
                    error = f"Unsupported action type: {action['type']}")
         
-    def compile_task_result_to_actions(task_result, step):
-        """
-        将 LLM 输出的 file_output
-        转换成标准化 Typed Actions
-        """
-
-        actions = []
-
-        # 1. 文件写入动作
-        for file in task_result.get("files", []):
-            actions.append({
-                "type": "file_write",
-                "path": file["path"],
-                "content": file["content"],
-                "step_id": step["id"],
-                "step_name": step["name"]
-            })
-
-        # 2. bash 命令动作
-        for command in task_result.get("commands", []):
-            actions.append({
-                "type": "bash",
-                "command": command,
-                "cwd": ".",
-                "timeout": 300,
-                "step_id": step["id"],
-                "step_name": step["name"]
-            })
-
-        return actions
-    
     def run(self, goal: str):
         # 1. 设置本次任务的目标
         self.state.goal = goal
@@ -601,18 +554,18 @@ class HarnessAgent:
 
             # 2. 执行多个 Action
             for action in actions:
-                result = self._execute_action(idx, action)
+                step_result = self._execute_action(idx, action)
 
-                if result.status == "failed":
-                    print(f"[Agent] failed: {result}")
-                    return result
+                if step_result.status == "failed":
+                    print(f"[Agent] failed: {step_result}")
+                    self.state.failed_steps.append(step_result)
+                    self.resume_manager.save()
+                    return step_result
+            print(f"[Agent] run step {step}")
+            step_result = self._execute_step(idx, step)
+            self.resume_manager.save()
+            print(f"[Agent] _execute_step result {step_result}")
             
-            result = self._execute_step(idx, step)
-            print(f"[Agent] _execute_step result {result}")
-            # 若失败立即保存现场并退出
-            if result["status"] == "failed":
-                self.resume_manager.save()
-                return result
         print(f"[Agent] set_goal ")
         # Step 4：任务完成后保存 Memory
         self.memory.set_goal(goal)

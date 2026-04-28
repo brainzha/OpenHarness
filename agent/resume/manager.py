@@ -102,9 +102,11 @@ class ResumeManager:
         保存当前 state 到 checkpoint。
         Agent 每一步执行完后调用（auto_checkpoint=True 时由 after_step 自动触发）。
         """
+        print(f"[Resumemanager] save {self.state}")
         if self.state is None:
             return
         self.state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+        
         save_checkpoint(self.state, memory_snapshot=memory_snapshot, extra_metadata=metadata)
 
     def load_previous(self) -> Optional[AgentState]:

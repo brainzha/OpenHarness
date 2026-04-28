@@ -113,7 +113,7 @@ class QwenModel(BaseModel):
         self,
         system_prompt: str,
         user_message: str,
-        max_tokens: int = 4000,
+        max_tokens: int = 8000,
         temperature: float = 0.2,
         stream: bool = True,
     ) -> str:

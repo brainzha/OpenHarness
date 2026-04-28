@@ -144,7 +144,7 @@ class SandboxRunner:
     # 错误返回统一格式
     # ==================================================
 
-    def _error_result(self, stdout, stderr,returncode):
+    def _error_result(self, stdout = "", stderr = "",returncode = 1):
         
         return InnerResult(stdout,
                     stderr,

@@ -109,7 +109,7 @@ class ActionPlanner:
             )
 
         return actions
-
+    
     def _build_bash_action(
         self,
         command: str,
@@ -138,3 +138,45 @@ class ActionPlanner:
             "step_id": step_id,
             "precondition": precondition if precondition is not None else {},
         }
+        
+    def compile_task_result_to_actions(
+        self,
+        task_result,
+        step
+    ):
+        actions = []
+
+        step_id = step.get("id")
+
+        for file in task_result.get("files", []):
+            file_path = file["path"]
+            content = file["content"]
+
+            command = f"""
+mkdir -p $(dirname "{file_path}")
+
+cat > "{file_path}" << 'EOF'
+{content}
+EOF
+"""
+
+            actions.append(
+                self._build_bash_action(
+                    command=command,
+                    step_id=step_id,
+                    cwd="."
+                )
+            )
+
+        for cmd in task_result.get("commands", []):
+            actions.append(
+                self._build_bash_action(
+                    command=cmd,
+                    step_id=step_id,
+                    cwd="."
+                )
+            )
+
+        print(f"[ActionPlanner] actions: {actions}")
+
+        return actions

@@ -13,7 +13,7 @@ def main():
     config = loader.load()
 
     # 2. 初始化模型
-    model = QwenModel(model_name="qwen3.6-plus")
+    model = QwenModel(model_name="qwen3.6-plus-2026-04-02")
 
     # 3. 初始化沙箱
     sandbox = Sandbox(False)

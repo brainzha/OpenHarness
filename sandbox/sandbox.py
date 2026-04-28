@@ -32,6 +32,7 @@ class Sandbox:
 
         #####Step 1.基础校验###########
         validation_error = self._validate_action(action)
+        print(f"[sandbox]validation_error {validation_error}")
         if validation_error:
             return self.executor.runner._error_result(stderr = validation_error)
         # ==================================================
@@ -83,7 +84,7 @@ class Sandbox:
         # 统一返回 dict，供 _build_step_result 使用
         return self.executor.runner._error_result(stdout ="\n".join(filter(None, stdout_parts)), 
                                                   stderr ="\n".join(filter(None, stderr_parts)),
-                                                  returncode = 0) 
+                                                  returncode = res.returncode) 
         
     def _check_precondition(self, action):
         """
