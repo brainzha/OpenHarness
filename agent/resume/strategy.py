@@ -67,7 +67,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
         ResumeDecision 包含模式、原因和可用状态。
     """
     payload = load_checkpoint()
-
+    # print(f"[Strategy] payload {payload}")
     # ── 无 checkpoint ──────────────────────────
     if payload is None:
         return ResumeDecision(
@@ -75,7 +75,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
             reason="No checkpoint found, fresh start.",
             state=None,
         )
-
+    
     # ── 解析状态 ────────────────────────────────
     try:
         state = _parse_state(payload)
@@ -85,15 +85,16 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
             reason=f"Checkpoint parse error: {e}",
             state=None,
         )
-
+    
     # ── Goal 变更检测 ────────────────────────────
     if goal and state.goal and goal.strip() != state.goal.strip():
+        print(f"[Stragey] goal {goal} state.goal {state.goal.strip()}")
         return ResumeDecision(
             mode=ResumeMode.HARD_RESET,
             reason=f"Goal changed: '{state.goal}' → '{goal}'",
             state=None,
         )
-
+   
     # ── Checkpoint 过期检测 ──────────────────────
     age_seconds = _checkpoint_age(payload.get("saved_at", ""))
     if age_seconds is not None and age_seconds > MAX_CHECKPOINT_AGE_SECONDS:
@@ -102,7 +103,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
             reason=f"Checkpoint too old ({age_seconds:.0f}s > {MAX_CHECKPOINT_AGE_SECONDS}s)",
             state=None,
         )
-
+    
     # ── 计划完整性检测 ───────────────────────────
     if not state.full_plan:
         return ResumeDecision(
@@ -114,7 +115,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
     total_steps = len(state.full_plan)
     completed = state.current_step
     progress_ratio = completed / total_steps if total_steps > 0 else 0
-
+    
     # ── 失败步骤过多 → PARTIAL_REPLAN ───────────
     failure_count = len(state.failed_steps)
     if failure_count > MAX_ACCEPTABLE_FAILURES:
@@ -136,7 +137,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
             state=state,
             resume_from_step=replan_from,
         )
-
+    
     # ── 任务已全部完成 → 不需要 resume ───────────
     if completed >= total_steps:
         return ResumeDecision(
@@ -144,7 +145,7 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
             reason="All steps already completed, no resume needed.",
             state=state,   # 保留 state 供上层参考
         )
-
+        
     # ── 正常断点续跑 ─────────────────────────────
     return ResumeDecision(
         mode=ResumeMode.FULL_RESUME,

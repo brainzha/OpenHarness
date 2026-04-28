@@ -59,7 +59,7 @@ class ResumeManager:
         """
         decision = decide_resume_strategy(goal=self.goal)
         self._decision = decision
-        print(describe_decision(decision))
+        print(f"[Resumemanager] resume_strategy {describe_decision(decision)}")
 
         if decision.mode in (ResumeMode.FULL_RESUME, ResumeMode.PARTIAL_REPLAN):
             self.state = decision.state
