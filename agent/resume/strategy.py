@@ -23,7 +23,8 @@ from .checkpoint import load_checkpoint
 # 策略枚举
 # ─────────────────────────────────────────────
 
-class ResumeMode(Enum):
+class ResumeStrategy(Enum):
+    AUTO = "auto"  
     FULL_RESUME = "full_resume"      # 直接续跑
     PARTIAL_REPLAN = "partial_replan"  # 保留进度，重规划剩余
     HARD_RESET = "hard_reset"          # 全部重来
@@ -31,7 +32,7 @@ class ResumeMode(Enum):
 
 @dataclass
 class ResumeDecision:
-    mode: ResumeMode
+    mode: ResumeStrategy
     reason: str                       # 决策原因（方便日志和调试）
     state: Optional[AgentState]       # 可用的 state（HARD_RESET 时为 None）
     resume_from_step: int = 0         # PARTIAL_REPLAN 时从哪步开始重规划
@@ -88,9 +89,9 @@ def decide_resume_strategy(goal: Optional[str] = None) -> ResumeDecision:
     
     # ── Goal 变更检测 ────────────────────────────
     if goal and state.goal and goal.strip() != state.goal.strip():
-        print(f"[Stragey] goal {goal} state.goal {state.goal.strip()}")
+        # print(f"[Stragey] goal {goal} state.goal {state.goal.strip()}")
         return ResumeDecision(
-            mode=ResumeMode.HARD_RESET,
+            mode=ResumeStrategy.HARD_RESET,
             reason=f"Goal changed: '{state.goal}' → '{goal}'",
             state=None,
         )

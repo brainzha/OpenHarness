@@ -6,15 +6,15 @@ Resume 模块公开 API。
 """
 
 from .manager import ResumeManager
-from .strategy import ResumeMode, ResumeDecision, decide_resume_strategy
+from .strategy import ResumeStrategy, ResumeDecision, decide_resume_strategy
 from .checkpoint import has_checkpoint, save_checkpoint, load_state_from_checkpoint, delete_checkpoint
 from .snapshot import RuntimeSnapshot, save_snapshot, load_snapshot
 from .recovery import recover_from_crash, handle_tool_failure, rollback_to_step
-from .agent_state import AgentState,AgentStatus, StepResult,InnerResult
+from .agent_state import AgentState,AgentStatus, StepResult,InnerResult,StepStatus
 from .file_registry import FileRegistry
 from .diff_engine import DiffEngine
 from .restore_engine import RestoreEngine
-
+from .checkpoint_mode import CheckpointMode
 __all__ = [
     # 主入口
     "ResumeManager",

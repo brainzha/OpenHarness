@@ -2,349 +2,300 @@ import time
 import uuid
 import json
 import os
+from typing import Any, Callable, Dict, Optional,List
 # 从不同的模块中导入所需的类
 from agent.planner import Planner
 from agent.action_planner import ActionPlanner
 from agent.resume.agent_state import AgentState
 from harness.policy import PolicyEngine
 from dataclasses import dataclass, asdict
-from agent.resume import ResumeManager, ResumeMode, StepResult,InnerResult
+from agent.resume import ResumeManager, ResumeStrategy, StepResult,InnerResult
 from agent.resume import FileRegistry
+from agent.resume import StepStatus
+
+from runtime.engine import ExecutionEngine
+
 class HarnessAgent:
     """
-    HarnessAgent 核心执行器
+    HarnessAgent（上层编排器）
 
-     职责：
-    1. 接收 Goal（用户目标）
-    2. Planner 负责 Goal -> Step Plan
-    3. ActionPlanner 负责 Step -> Executable Actions
-    4. Policy 检查 Action 是否允许执行
-    5. Sandbox 执行命令
-    6. Resume 保存断点
-    7. 调用 Sandbox 落地执行
-    8. 保存 Memory 与 Checkpoint
+    职责：
+    -----------------------------------
+    1. 接收用户 Goal
+    2. 调用 Planner 生成 Stable Full Plan（仅一次）
+    3. 调用 ActionPlanner 编译 Step -> Actions
+    4. 将 Actions 交给 Runtime.ExecutionEngine 执行
+    5. 管理 Resume / Recovery / State 持久化
+    6. 管理 Policy 安全检查
+    7. 不直接负责 Action 执行（下沉到 runtime）
+
+    核心原则：
+    -----------------------------------
+    Agent = Orchestrator
+    Runtime = Executor
+    Resume = Recoverability
     """
-    def __init__(self, 
-                 model, 
-                 config, 
-                 sandbox, 
-                 memory,
-                 resume_manager,
-                 file_registry):
-        # 初始化时接收模型、配置、沙箱和记忆组件
+    def __init__(
+        self,
+        model, 
+        config, 
+        sandbox, 
+        memory,
+        resume_manager,
+        file_registry,
+        workspace_path: str = "./workspace",
+        ):
         self.model = model
-        self.config = config
         self.sandbox = sandbox
+        self.workspace_path = workspace_path
+        self.resume_manager = resume_manager
+        self.file_registry = file_registry
         self.memory = memory
         self.agents_md = config.get("agents","")
-        
-        # 创建智能体的内部状态、规划器和策略引擎实例
-        self.state = AgentState()
-        self.policy = PolicyEngine(config)
-        self.resume_manager = resume_manager
-        self.state.goal = ""
-        self.file_registry = file_registry
-        # 战略层：Goal -> Step Plan
+         # LLM层
         self.planner = Planner(model)
+        self.action_planner = ActionPlanner(model)
         
-        # 战术层：Step -> Actions
-        self.action_planner = ActionPlanner()
-
-    """
-    =========================================================
-    Resume 处理
-    =========================================================
-    """
-
-    def _handle_resume(self, goal, decision):
-        """
-        根据 Resume 决策处理三种模式：
-        1. FULL_RESUME
-        2. PARTIAL_REPLAN
-        3. HARD_RESET
-        """
-
-        if decision.mode == ResumeMode.FULL_RESUME:
-            self.state = decision.state
-            print(
-                f"[Agent] FULL_RESUME from "
-                f"step {self.state.current_step} / "
-                f"{len(self.state.full_plan)}"
-            )
-            return
-
-        if decision.mode == ResumeMode.PARTIAL_REPLAN:
-            """
-            注意：
-
-            PARTIAL_REPLAN 时：
-            必须重新让 Planner 生成：
-
-            Step + file_paths
-
-            而不是只生成 step
-            """
-
-            self.state = decision.state
-
-            remaining_goal = (
-                f"{goal} "
-                f"(继续从步骤 {decision.resume_from_step})"
-            )
-
-            # 这里直接重新规划：
-            # 新 steps 已经包含 file_paths
-            new_steps = self.planner.create_plan(
-                remaining_goal
-            )
-
-            self.state.full_plan = (
-                self.state.full_plan[
-                    :decision.resume_from_step
-                ]
-                + new_steps
-            )
-
-            self.state.current_step = (
-                decision.resume_from_step
-            )
-
-            self.state.failed_steps.clear()
-
-            self.resume_manager.save()
-
-            print(
-                f"[Agent] PARTIAL_REPLAN "
-                f"from step "
-                f"{decision.resume_from_step}"
-            )
-            return
-
-
-        # HARD_RESET
-        self.state = AgentState(
-            goal=goal,
-            session_id=str(uuid.uuid4())[:8],
-            created_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
-        )
-
-        self.state.full_plan = self.planner.create_plan(goal)
-
-        self.resume_manager.state = self.state
-
-        self.memory.set_goal(goal)
-        self.memory.set_summary(self.state.context_summary)
-
-        self.resume_manager.save()
-
-        print(
-            f"[Agent] HARD_RESET: "
-            f"{len(self.state.full_plan)} steps planned"
-        )
-
-    """
-    =========================================================
-    Plan 解析
-    =========================================================
-    """
-    def _parse_full_plan(self, full_plan):
-        """
-        兼容三种情况：
-
-        1. 原始 JSON 字符串
-        2. 流式返回的字符串片段列表
-        3. 已经是 Python List
-        """
-
-        if isinstance(full_plan, str):
-            return json.loads(full_plan)
-
-        if (
-            isinstance(full_plan, list)
-            and len(full_plan) > 0
-            and isinstance(full_plan[0], str)
-        ):
-            return json.loads("".join(full_plan))
-
-        return full_plan
-
-    """
-    =========================================================
-    Plan 解析
-    =========================================================
-    """
-
-    def _parse_full_plan(self, full_plan):
-        """
-        兼容三种情况：
-
-        1. 原始 JSON 字符串
-        2. 流式返回的字符串片段列表
-        3. 已经是 Python List
-        """
-
-        if isinstance(full_plan, str):
-            return json.loads(full_plan)
-
-        if (
-            isinstance(full_plan, list)
-            and len(full_plan) > 0
-            and isinstance(full_plan[0], str)
-        ):
-            return json.loads("".join(full_plan))
-
-        return full_plan
-
-    """
-    =========================================================
-    Step 执行
-    =========================================================
-    """
-    def _execute_step(self, idx, step):
-        """
-        执行单个 Step（统一使用 StepResult）
-
-        流程：
-        1. Policy Check
-        2. Resume Checkpoint
-        3. 构造上下文
-        4. 获取文件路径列表
-        5. LLM 生成 files + commands
-        6. file_output -> Typed Actions
-        7. Sandbox 执行 Actions
-        8. 更新 StepResult
-        """
-
-        step_id = str(step.get("id"))
-        step_name = step.get("name", "")
-        step_desc = step.get("description", "")
-
-        print(f"\n========== Execute Step ==========")
-        print(f"[Step] name={step_name} id {step_id}")
-
-        # -----------------------------------
-        # Step 级 Policy Check
-        # -----------------------------------
-        policy_action = {
-            "type": "step",
-            "description": step_desc,
-            "step_id": step_id,
-            "step_name": step_name
-        }
-
-        print(f"[Agent] policy check: {policy_action}")
-
-        if not self.policy.check(policy_action, self.state):
-            step_result = StepResult(
-                                step_id=step_id,
-                                tool="policy",
-                                status="failed",
-                                error=f"Step blocked _execute_step : {step_result}"
-                            )
-            self.state.failed_steps.append(step_result)
-            return step_result
-           
-        print("[Policy] Passed")
-
-        # -----------------------------------
-        # Resume Checkpoint
-        # -----------------------------------
-        self.resume_manager.before_step(
-            idx,
-            {
-                "step_id": step_id,
-                "step_name": step_name
-            }
-        )
-
-        file_paths = step.get(
-            "file_paths",
-            []
-        )
+        # 状态管理
+        self.state = AgentState()
         
-        print(
-            f"[Agent] stable file_paths: "
-            f"{file_paths}"
-        )
-
-        if not file_paths:
-            step_result = StepResult(
-                step_id=step_id,
-                tool="planner",
-                status="skipped",
-                output="No files"
-            )
-
-            self.state.completed_steps.append(
-                step_result
-            )
-
-            self.state.current_step += 1
-
-            return step_result
+        # Resume系统
+        self.resume_manager = ResumeManager()
     
-        # -----------------------------------
-        # 遍历文件生成
-        # -----------------------------------
-        for file_path in file_paths:
-            # ====================================
-            # Skip existing file（关键）
-            # ====================================
-            if os.path.exists(file_path):
-                print(
-                    f"[Agent] skip existing file: "
-                    f"{file_path}"
-                )
-                continue
-            
-            print(f"\n[Agent] generate file: {file_path}")
-
-            workspace_tree = self.sandbox.get_workspace_tree()
-
-            context = self._build_context(
-                idx=idx,
-                workspace_tree=workspace_tree
-            )
-
-            # LLM 输出：
-            # {
-            #   files: [],
-            #   commands: [],
-            #   summary: ""
-            # }
-            step_result = self._generate_and_apply_file(
-                step=step,
-                file_path=file_path,
-                context=context
-            )
-            # 记录文件 hash
-            self.file_registry.record(
-                step=step,
-                files=file_path
-            )
-
-            print(f"[Agent] step_result: {step_result}")
-
-            if step_result.status == "failed":
-                self.state.failed_steps.append(step_result)
-                return step_result
-
-        # -----------------------------------
-        # Step Success
-        # -----------------------------------
-        step_result = StepResult(
-            step_id=step_id,
-            tool="step",
-            status="success",
-            output=f"Step completed: {step_name}"
+        # Policy系统
+        self.policy = PolicyEngine(config or {})
+        
+        # Runtime核心执行引擎（新增）
+        self.runtime = ExecutionEngine(
+            sandbox=sandbox,
+            policy=self.policy,
+            resume_manager=self.resume_manager,
         )
 
-        self.state.completed_steps.append(step_result)
-        self.state.current_step += 1
+    # =====================================================
+    # 对外主入口
+    # =====================================================
 
-        print(f"[Agent] step success: {step_name}")
+    def run(
+            self,
+            goal: str,
+            resume_mode: ResumeStrategy = ResumeStrategy.AUTO,
+        ) -> Dict[str, Any]:
+        """
+        主执行入口
+        Flow：
+        -----------------------------------
+        Goal
+          ↓
+        Planner.create_plan()
+          ↓
+        ResumeManager.decide_resume_strategy()
+          ↓
+        for step:
+            ActionPlanner.create_actions()
+                ↓
+            Runtime.execute(actions)
+                ↓
+            persist state
+        """
+        session_id = str(uuid.uuid4())
+        self.state.session_id = session_id
+        self.state.goal = goal
+        self.state.started_at = time.time()
 
-        return step_result
+        print(f"\n========== HarnessAgent Start ==========")
+        print(f"Session ID : {session_id}")
+        print(f"Goal       : {goal}")
+        print("========================================\n")
+        
+        try:
+            # Step 1:
+            # Stable Plan（只生成一次）
+            full_plan = self._prepare_plan(goal)
+
+            # Step 2:
+            # Resume决策
+            start_index = self._prepare_resume(
+                goal=goal,
+                full_plan=full_plan,
+                resume_mode=resume_mode,
+            )
+            
+            # Step 3:
+            # 主循环（仅编排，不执行）
+            results = self._run_steps(
+                full_plan=full_plan,
+                start_index=start_index,
+            )
+            
+            self.state.finished_at = time.time()
+            self.state.success = True
+
+            return {
+                "success": True,
+                "session_id": session_id,
+                "results": results,
+                "state": self.state.to_dict(),
+            }
+        except Exception as e:
+            self.state.success = False
+            self.state.error = str(e)
+
+            print(f"\n[HarnessAgent ERROR] {str(e)}\n")
+
+            return {
+                "success": False,
+                "session_id": session_id,
+                "error": str(e),
+                "state": self.state.to_dict(),
+            }
+            
+    
+    def _prepare_plan(self, goal: str) -> List[Dict]:
+        """
+        Full Plan 只生成一次
+        Resume 时复用
+        """
+
+        if self.state.full_plan:
+            print("[Planner] Reuse existing full_plan")
+            return self.state.full_plan
+
+        print("[Planner] Creating stable full_plan...")
+
+        full_plan = self.planner.create_plan(goal)
+
+        self.state.full_plan = full_plan
+
+        print(f"[Planner] full_plan generated ({len(full_plan)} steps)\n")
+
+        return full_plan
+    
+    def _prepare_resume(
+        self,
+        goal: str,
+        full_plan: List[Dict],
+        resume_mode: ResumeStrategy,
+    ) -> int:
+        """
+        ResumeManager 决定：
+        - HARD RESET
+        - SOFT RESUME
+        - STEP REPAIR
+        """
+
+        strategy = self.resume_manager.decide_resume_strategy(
+            goal=goal,
+            full_plan=full_plan,
+            mode=resume_mode,
+        )
+
+        print(f"[ResumeManager] strategy = {strategy.mode.name}")
+
+        if strategy.mode == ResumeMode.HARD_RESET:
+            self.state.current_step = 0
+            return 0
+
+        if strategy.mode == ResumeMode.SOFT_RESUME:
+            self.state.current_step = strategy.resume_from_step
+            return strategy.resume_from_step
+
+        if strategy.mode == ResumeMode.STEP_REPAIR:
+            self.state.current_step = strategy.resume_from_step
+            return strategy.resume_from_step
+
+        return 0
+    
+    def _run_steps(
+        self,
+        full_plan: List[Dict],
+        start_index: int,
+    ) -> List[Dict]:
+        """
+        Agent只负责：
+        Step -> Actions
+
+        Runtime负责：
+        Actions -> ExecutionGraph -> DAG Execute
+        """
+
+        all_results = []
+
+        for idx, step in enumerate(full_plan):
+            if idx < start_index:
+                continue
+
+            print(f"\n========== STEP {idx + 1} ==========")
+            print(f"Step : {step}")
+            print("====================================\n")
+
+            # Step -> Actions
+            actions = self.action_planner.create_actions(step)
+
+            print(f"[ActionPlanner] actions count = {len(actions)}")
+
+            # Runtime 执行（核心）
+            runtime_result = self.runtime.execute(
+                step_index=idx,
+                step=step,
+                actions=actions,
+                agent_state=self.state,
+            )
+
+            # 更新状态
+            self.state.current_step = idx + 1
+
+            step_result = StepResult(
+                step_index=idx,
+                step_name=step.get("title", f"step_{idx}"),
+                status=(
+                    StepStatus.SUCCESS
+                    if runtime_result.success
+                    else StepStatus.FAILED
+                ),
+                result=runtime_result.to_dict(),
+            )
+
+            # 持久化
+            self.resume_manager.save_step_result(step_result)
+
+            all_results.append(step_result.to_dict())
+
+            # fail-fast
+            if not runtime_result.success:
+                raise Exception(
+                    f"Step {idx} failed: {runtime_result.error}"
+                )
+
+        return all_results
+    
+    """
+    =========================================================
+    Plan 解析
+    =========================================================
+    """
+    def _parse_full_plan(self, full_plan):
+        """
+        兼容三种情况：
+
+        1. 原始 JSON 字符串
+        2. 流式返回的字符串片段列表
+        3. 已经是 Python List
+        """
+
+        if isinstance(full_plan, str):
+            return json.loads(full_plan)
+
+        if (
+            isinstance(full_plan, list)
+            and len(full_plan) > 0
+            and isinstance(full_plan[0], str)
+        ):
+            return json.loads("".join(full_plan))
+
+        return full_plan
+
+    
 
     def _build_context(self, idx, workspace_tree=""):
         """
@@ -540,48 +491,4 @@ class HarnessAgent:
         return StepResult(step_id=idx,tool = "", status= "failed",
                    error = f"Unsupported action type: {action['type']}")
         
-    def run(self, goal: str):
-        # 1. 设置本次任务的目标
-        self.state.goal = goal
-        
-        self.resume_manager = ResumeManager(goal=goal, auto_checkpoint=True)
-        decision = self.resume_manager.initialize()
-        print(f"Decision mode {decision.mode}")
-        # Step 1：根据 Resume 策略恢复状态
-        self._handle_resume(goal, decision)
-
-        print(f"[Agent] full_plan = {self.state.full_plan}")
-
-        # Step 2：解析 full_plan（兼容字符串 / JSON / list）
-        full_plan = self._parse_full_plan(self.state.full_plan)
-
-        # Step 3：逐步执行计划
-        for idx, step in enumerate(full_plan):
-            if idx < self.state.current_step:
-                continue
-            
-            ## 1. ActionPlanner：将 Step 编译成可执行 Actions
-            actions = self.action_planner.create_actions(step)
-            
-            print(f"[ActionPlanner] actions: {actions}")
-
-            # 2. 执行多个 Action
-            for action in actions:
-                step_result = self._execute_action(idx, action)
-
-                if step_result.status == "failed":
-                    print(f"[Agent] failed: {step_result}")
-                    self.state.failed_steps.append(step_result)
-                    self.resume_manager.save()
-                    return step_result
-            print(f"[Agent] run step {step}")
-            step_result = self._execute_step(idx, step)
-            self.resume_manager.save()
-            print(f"[Agent] _execute_step result {step_result}")
-            
-        print(f"[Agent] set_goal ")
-        # Step 4：任务完成后保存 Memory
-        self.memory.set_goal(goal)
-        self.memory.set_summary(self.state.context_summary)
-
-        return self.state.completed_steps
+    

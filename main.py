@@ -83,7 +83,7 @@ UI 风格：
     # =========================================================
 
     if registry.is_empty():
-        print("[BOOTSTRAP] initializing registry from existing files")
+        print("[Main] initializing registry from existing files")
 
         registry.bootstrap_from_workspace()
 
@@ -91,29 +91,32 @@ UI 风格：
             resume_manager.state.current_step = 0
             resume_manager.state.status = AgentStatus.RUNNING
 
-        print("[BOOTSTRAP] completed")
-
+        print("[Main] completed")
+    print(f"[Main] initializing registry from existing state.status \
+          {resume_manager.state.status}")
     # =========================================================
     # 5. Corruption Detection (Git-like Recovery)
     # =========================================================
 
     corrupted_step = registry.get_corrupted_step()
-
+    print(
+            f"[Main] corruption detected at step={corrupted_step}"
+        )
     if corrupted_step is not None:
         print(
-            f"[RECOVERY] corruption detected at step={corrupted_step}"
+            f"[Main] corruption detected at step={corrupted_step}"
         )
 
         latest_valid_step = registry.get_latest_valid_step()
 
         print(
-            f"[RECOVERY] rollback target step={latest_valid_step}"
+            f"[Main] rollback target step={latest_valid_step}"
         )
 
         diff = diff_engine.diff_step(latest_valid_step)
 
         print(
-            f"[RECOVERY] diff result: "
+            f"[Main] diff result: "
             f"missing={len(diff.get('missing', []))}, "
             f"modified={len(diff.get('modified', []))}, "
             f"extra={len(diff.get('extra', []))}"
@@ -130,7 +133,7 @@ UI 风格：
 
         registry.clear_after_step(corrupted_step)
 
-        print("[RECOVERY] restore completed")
+        print("[Main] restore completed")
 
     else:
         print("[Main] file registry verified successfully")
@@ -141,11 +144,12 @@ UI 风格：
 
     agent = HarnessAgent(
         model=model,
-        config=config,
         sandbox=sandbox,
         memory=memory,
         resume_manager=resume_manager,
-        file_registry=registry
+        file_registry=registry,
+        config=config,
+        workspace_path="./webapp",
     )
 
     # =========================================================
@@ -154,7 +158,10 @@ UI 风格：
 
     print("[Main] starting agent.run()")
 
-    result = agent.run(goal)
+    result = agent.run(
+        goal=goal
+    )
+
 
     # =========================================================
     # 8. Result

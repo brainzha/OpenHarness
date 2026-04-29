@@ -25,7 +25,7 @@ from .checkpoint import (
 )
 from .recovery import recover_from_crash, handle_tool_failure
 from .snapshot import RuntimeSnapshot, save_snapshot, load_snapshot, capture_env_state
-from .strategy import ResumeMode, ResumeDecision, decide_resume_strategy, describe_decision
+from .strategy import ResumeStrategy, ResumeDecision, decide_resume_strategy, describe_decision
 
 
 class ResumeManager:
@@ -59,9 +59,9 @@ class ResumeManager:
         """
         decision = decide_resume_strategy(goal=self.goal)
         self._decision = decision
-        print(f"[Resumemanager] resume_strategy {describe_decision(decision)}")
+        # print(f"[Resumemanager] resume_strategy {describe_decision(decision)}")
 
-        if decision.mode in (ResumeMode.FULL_RESUME, ResumeMode.PARTIAL_REPLAN):
+        if decision.mode in (ResumeStrategy.FULL_RESUME, ResumeStrategy.PARTIAL_REPLAN):
             self.state = decision.state
         else:
             # HARD_RESET：创建全新 state

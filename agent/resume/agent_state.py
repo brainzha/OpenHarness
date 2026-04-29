@@ -20,7 +20,7 @@ class StepStatus(str, Enum):
 class AgentStatus(str, Enum):
     RUNNING = "running"
     REPAIR = "repair"
-    PAUSED = "paused"
+    PENDING = "pending"
     COMPLETED = "completed"
     FAILED = "failed"
     
@@ -32,13 +32,15 @@ class StepResult:
     output: Any = None
     error: Optional[str] = None
 
-
 @dataclass
 class AgentState:
     # 核心目标
     goal: str = ""
     # running / repair / paused / completed / failed
     status: AgentStatus = AgentStatus.RUNNING
+    
+    plan_frozen: bool = False
+    plan_hash: str = ""
     # 规划产出
     full_plan: List[Dict] = field(default_factory=list)     # [{id, tool, args, desc}, ...]
     current_step: int = 0                                    # 当前执行到第几步
@@ -57,7 +59,9 @@ class AgentState:
     # 最近一次工具输出
     last_output: Any = None
 
+    success: bool = False
     # 元信息
     session_id: str = ""
     created_at: str = ""
     updated_at: str = ""
+    finished_at: str = ""
