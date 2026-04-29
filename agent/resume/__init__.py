@@ -10,7 +10,10 @@ from .strategy import ResumeMode, ResumeDecision, decide_resume_strategy
 from .checkpoint import has_checkpoint, save_checkpoint, load_state_from_checkpoint, delete_checkpoint
 from .snapshot import RuntimeSnapshot, save_snapshot, load_snapshot
 from .recovery import recover_from_crash, handle_tool_failure, rollback_to_step
-from .agent_state import AgentState, StepResult,InnerResult
+from .agent_state import AgentState,AgentStatus, StepResult,InnerResult
+from .file_registry import FileRegistry
+from .diff_engine import DiffEngine
+from .restore_engine import RestoreEngine
 
 __all__ = [
     # 主入口

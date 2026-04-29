@@ -9,7 +9,7 @@ from agent.resume.agent_state import AgentState
 from harness.policy import PolicyEngine
 from dataclasses import dataclass, asdict
 from agent.resume import ResumeManager, ResumeMode, StepResult,InnerResult
-
+from agent.resume import FileRegistry
 class HarnessAgent:
     """
     HarnessAgent 核心执行器
@@ -24,21 +24,29 @@ class HarnessAgent:
     7. 调用 Sandbox 落地执行
     8. 保存 Memory 与 Checkpoint
     """
-    def __init__(self, model, config, sandbox, memory):
+    def __init__(self, 
+                 model, 
+                 config, 
+                 sandbox, 
+                 memory,
+                 resume_manager,
+                 file_registry):
         # 初始化时接收模型、配置、沙箱和记忆组件
         self.model = model
         self.config = config
         self.sandbox = sandbox
         self.memory = memory
         self.agents_md = config.get("agents","")
+        
         # 创建智能体的内部状态、规划器和策略引擎实例
         self.state = AgentState()
         self.policy = PolicyEngine(config)
-        self.resume_manager: ResumeManager = None
+        self.resume_manager = resume_manager
         self.state.goal = ""
+        self.file_registry = file_registry
         # 战略层：Goal -> Step Plan
         self.planner = Planner(model)
-
+        
         # 战术层：Step -> Actions
         self.action_planner = ActionPlanner()
 
@@ -308,6 +316,11 @@ class HarnessAgent:
                 step=step,
                 file_path=file_path,
                 context=context
+            )
+            # 记录文件 hash
+            self.file_registry.record(
+                step=step,
+                files=file_path
             )
 
             print(f"[Agent] step_result: {step_result}")
