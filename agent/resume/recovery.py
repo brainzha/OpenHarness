@@ -1,78 +1,127 @@
 """
 resume/recovery.py
 
-Crash Recovery
+Graph Runtime Recovery
+
 处理三类恢复场景：
-  1. 异常中断恢复  —— 进程崩溃后从最近 checkpoint 恢复
-  2. Tool failure recovery  —— 某个工具持续失败的处理
-  3. Rollback strategy  —— 回滚到某个历史快照
+  1. Crash Recovery
+  2. Node Failure Recovery
+  3. Rollback Strategy
 """
 
 import json
 import time
+from enum import Enum
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from .agent_state import AgentState, StepResult
-from .checkpoint import load_state_from_checkpoint, has_checkpoint, save_checkpoint
-from .snapshot import load_snapshot, list_snapshots, delete_snapshot
+from .agent_state import (
+    AgentState,
+    AgentStatus,
+    NodeResult,
+    NodeStatus,
+)
+
+from .checkpoint import (
+    load_state_from_checkpoint,
+    has_checkpoint,
+    save_checkpoint,
+)
+
+from .snapshot import (
+    list_snapshots,
+    delete_snapshot,
+)
 
 
 FAILURE_LOG = Path("logs/failures.log")
 
 
+# =========================================================
+# RECOVERY ACTION
+# =========================================================
+
+class RecoveryAction(str, Enum):
+    RETRY = "retry"
+    SKIP = "skip"
+    ABORT = "abort"
+
+
+# =========================================================
+# LOGGING
+# =========================================================
+
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def _log_failure(event: str, detail: str):
-    """追加一条失败日志"""
     FAILURE_LOG.parent.mkdir(parents=True, exist_ok=True)
+
     entry = {
-        "time": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "time": _now(),
         "event": event,
         "detail": detail,
     }
+
     with open(FAILURE_LOG, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
-# ─────────────────────────────────────────────
-# 1. 异常中断恢复
-# ─────────────────────────────────────────────
+# =========================================================
+# 1. CRASH RECOVERY
+# =========================================================
 
 def recover_from_crash() -> Optional[AgentState]:
     """
-    进程崩溃或意外退出后的恢复入口。
-    从最近的 checkpoint 加载状态，并标记为 "resumed"。
-
-    Returns:
-        恢复的 AgentState，若无 checkpoint 则返回 None。
+    从 checkpoint 恢复 Graph Runtime 状态。
     """
+
     if not has_checkpoint():
-        print("[Recovery] No checkpoint found, cannot recover.")
+        print("[Recovery] No checkpoint found.")
         return None
 
     state = load_state_from_checkpoint()
+
     if state is None:
-        _log_failure("crash_recovery", "Checkpoint exists but failed to parse.")
+        _log_failure(
+            "crash_recovery_failed",
+            "Checkpoint exists but failed to parse.",
+        )
         return None
 
+    state.status = AgentStatus.REPAIR
+    state.updated_at = _now()
+
     print(
-        f"[Recovery] Crash recovery: resuming from step {state.current_step} "
-        f"(session={state.session_id})"
+        f"[Recovery] Crash recovered. "
+        f"current_node={state.current_node}, "
+        f"session={state.session_id}"
     )
+
     _log_failure(
         "crash_recovery_success",
-        f"Recovered to step {state.current_step}, session={state.session_id}",
+        f"Recovered current_node={state.current_node}, session={state.session_id}",
     )
+
+    save_checkpoint(state)
+
     return state
 
 
-# ─────────────────────────────────────────────
-# 2. Tool failure recovery
-# ─────────────────────────────────────────────
+# =========================================================
+# 2. NODE FAILURE RECOVERY
+# =========================================================
 
-class ToolFailurePolicy:
-    """定义工具失败时的重试 & 降级策略"""
+class NodeFailurePolicy:
+    """
+    节点失败后的重试 / 降级策略。
 
-    # 各工具的最大重试次数（可从 config 加载，这里写死作为默认值）
+    注意：
+    - node_id 是 runtime 层概念
+    - tool_name 是 executor 层概念
+    """
+
     MAX_RETRIES: Dict[str, int] = {
         "bash": 3,
         "file": 2,
@@ -82,139 +131,285 @@ class ToolFailurePolicy:
         "default": 2,
     }
 
-    # 某些工具失败后可以 skip（非关键步骤）
-    SKIPPABLE_TOOLS = {"test", "docker"}
+    SKIPPABLE_TOOLS = {
+        "test",
+        "docker",
+    }
 
     @classmethod
     def max_retries(cls, tool_name: str) -> int:
-        return cls.MAX_RETRIES.get(tool_name, cls.MAX_RETRIES["default"])
+        return cls.MAX_RETRIES.get(
+            tool_name,
+            cls.MAX_RETRIES["default"],
+        )
 
     @classmethod
     def is_skippable(cls, tool_name: str) -> bool:
         return tool_name in cls.SKIPPABLE_TOOLS
 
 
-def handle_tool_failure(
+def handle_node_failure(
     state: AgentState,
-    failed_step: StepResult,
-) -> Tuple[str, AgentState]:
+    failed_node: NodeResult,
+    tool_name: str = "default",
+) -> Tuple[RecoveryAction, AgentState]:
     """
-    工具执行失败后的处理逻辑。
+    处理单个 graph node 执行失败。
 
     Returns:
-        (action, updated_state)
-        action 可能为：
-          "retry"   → 重试当前步骤
-          "skip"    → 跳过当前步骤（仅限可跳过的工具）
-          "abort"   → 超过最大重试，终止
+        (RecoveryAction, AgentState)
     """
-    tool = failed_step.tool
-    max_retries = ToolFailurePolicy.max_retries(tool)
 
-    # 记录失败
-    state.failed_steps.append(failed_step)
-    state.retry_count += 1
+    node_id = failed_node.node_id
+    max_retries = NodeFailurePolicy.max_retries(tool_name)
+
+    # 标记 Agent 进入修复态
+    state.status = AgentStatus.REPAIR
+    state.current_node = node_id
+    state.last_error = failed_node.error
+    state.updated_at = _now()
+
+    # 更新 node result
+    failed_node.status = NodeStatus.FAILED
+    failed_node.retry_count += 1
+    failed_node.finished_at = _now()
+
+    state.node_results[node_id] = failed_node
+
+    # 保留全局 retry_count，方便外层观测
+    state.retry_count = failed_node.retry_count
 
     _log_failure(
-        "tool_failure",
-        f"step={failed_step.step_id}, tool={tool}, "
-        f"retry={state.retry_count}/{max_retries}, error={failed_step.error}",
+        "node_failure",
+        (
+            f"node={node_id}, tool={tool_name}, "
+            f"retry={failed_node.retry_count}/{max_retries}, "
+            f"error={failed_node.error}"
+        ),
     )
 
-    if state.retry_count <= max_retries:
-        print(f"[Recovery] Tool '{tool}' failed, retry {state.retry_count}/{max_retries}")
-        return "retry", state
+    save_checkpoint(state)
 
-    # 超过重试次数
-    if ToolFailurePolicy.is_skippable(tool):
-        print(f"[Recovery] Tool '{tool}' exceeded retries, skipping step.")
-        state.retry_count = 0  # 重置重试计数，继续下一步
-        state.current_step += 1
-        return "skip", state
+    if failed_node.retry_count <= max_retries:
+        print(
+            f"[Recovery] Node '{node_id}' failed. "
+            f"Retry {failed_node.retry_count}/{max_retries}"
+        )
+        return RecoveryAction.RETRY, state
 
-    print(f"[Recovery] Tool '{tool}' exceeded retries, aborting.")
-    return "abort", state
+    if NodeFailurePolicy.is_skippable(tool_name):
+        print(
+            f"[Recovery] Node '{node_id}' exceeded retries. "
+            f"Skipping."
+        )
+
+        failed_node.status = NodeStatus.SKIPPED
+        failed_node.finished_at = _now()
+
+        state.node_results[node_id] = failed_node
+        state.retry_count = 0
+        state.last_error = None
+        state.status = AgentStatus.RUNNING
+        state.updated_at = _now()
+
+        save_checkpoint(state)
+
+        return RecoveryAction.SKIP, state
+
+    print(
+        f"[Recovery] Node '{node_id}' exceeded retries. "
+        f"Aborting runtime."
+    )
+
+    state.status = AgentStatus.FAILED
+    state.success = False
+    state.finished_at = _now()
+    state.updated_at = _now()
+
+    save_checkpoint(state)
+
+    return RecoveryAction.ABORT, state
 
 
-# ─────────────────────────────────────────────
-# 3. Rollback strategy
-# ─────────────────────────────────────────────
+# =========================================================
+# 3. ROLLBACK STRATEGY
+# =========================================================
 
 def list_rollback_points() -> List[Dict]:
     """
-    列出所有可回滚的快照点。
-    每个快照对应一个执行步骤，可选择性回滚到任意历史节点。
+    列出所有可回滚快照。
 
-    Returns:
-        [{"step_id": ..., "file": ...}, ...]
+    兼容：
+      - step_1.json
+      - node_xxx.json
     """
-    snapshots = list_snapshots()
+
     points = []
-    for filename in snapshots:
-        # 文件名格式：step_{step_id}.json
-        step_id = filename.replace("step_", "").replace(".json", "")
-        points.append({"step_id": step_id, "file": filename})
+
+    for filename in list_snapshots():
+        snapshot_id = (
+            filename
+            .replace(".json", "")
+            .replace("step_", "")
+            .replace("node_", "")
+        )
+
+        points.append(
+            {
+                "snapshot_id": snapshot_id,
+                "file": filename,
+            }
+        )
+
     return points
 
 
-def rollback_to_step(state: AgentState, target_step: int) -> AgentState:
+def rollback_to_node(
+    state: AgentState,
+    target_node: str,
+) -> AgentState:
     """
-    回滚到指定步骤。
-    做法：
-      - 从当前 state 截断 completed_steps 到 target_step 之前
-      - 重置 current_step
-      - 清理 target_step 之后的快照文件
+    回滚到指定 graph node。
 
-    Args:
-        state:       当前 AgentState
-        target_step: 要回滚到的步骤索引
-
-    Returns:
-        回滚后的 AgentState
+    注意：
+    这里不直接恢复文件系统，只恢复 runtime state。
+    如果你后续的 snapshot 里包含文件系统状态，
+    可以在这里接入 load_snapshot / restore_snapshot。
     """
-    if target_step < 0 or target_step > state.current_step:
-        raise ValueError(
-            f"Invalid rollback target: {target_step} "
-            f"(current step is {state.current_step})"
-        )
 
-    print(f"[Recovery] Rolling back from step {state.current_step} → step {target_step}")
+    if not target_node:
+        raise ValueError("target_node cannot be empty")
 
-    # 截断已完成步骤列表，保留 target_step 之前的
-    state.completed_steps = [
-        s for s in state.completed_steps
-        if _step_index(s.step_id) < target_step
-    ]
+    print(
+        f"[Recovery] Rolling back from node "
+        f"{state.current_node} → {target_node}"
+    )
 
-    # 清除失败记录（重新尝试）
-    state.failed_steps = []
+    # 删除 target_node 之后的 node result
+    # 简化策略：只保留 target_node 之前已经 completed/skipped 的结果。
+    # 如果需要严格 DAG 顺序，建议由 ExecutionGraph 提供 topological index。
+    if target_node in state.node_results:
+        target_seen = False
+        new_results = {}
+
+        for node_id, result in state.node_results.items():
+            if node_id == target_node:
+                target_seen = True
+                break
+
+            new_results[node_id] = result
+
+        if not target_seen:
+            raise ValueError(f"target_node not found: {target_node}")
+
+        state.node_results = new_results
+
+    state.current_node = target_node
+    state.status = AgentStatus.REPAIR
     state.retry_count = 0
-    state.current_step = target_step
     state.last_output = None
+    state.last_error = None
+    state.success = False
+    state.updated_at = _now()
 
-    # 删除 target_step 及之后的快照文件
+    # 清理 target_node 之后的 snapshot
+    # 当前只能做 best-effort，因为 snapshot 文件名未必有拓扑顺序。
     for point in list_rollback_points():
-        try:
-            idx = int(point["step_id"])
-            if idx >= target_step:
-                delete_snapshot(point["step_id"])
-        except ValueError:
-            pass  # step_id 非数字则忽略
+        snapshot_id = point["snapshot_id"]
+
+        if snapshot_id == target_node:
+            continue
+
+        # 保守策略：只删除明确包含 target_node 之后语义的快照
+        # 如果后续 snapshot 命名是 node_{topo_index}_{node_id}.json，
+        # 可以升级成严格顺序删除。
+        if snapshot_id not in state.node_results:
+            try:
+                delete_snapshot(snapshot_id)
+            except Exception as exc:
+                _log_failure(
+                    "snapshot_delete_failed",
+                    f"snapshot={snapshot_id}, error={exc}",
+                )
 
     _log_failure(
         "rollback",
-        f"Rolled back to step {target_step}",
+        f"Rolled back to node {target_node}",
     )
 
-    # 保存回滚后的新 checkpoint
     save_checkpoint(state)
 
     return state
 
 
-def _step_index(step_id: str) -> int:
-    """从 step_id 解析出数字索引，解析失败返回 0"""
-    try:
-        return int(step_id)
-    except ValueError:
-        return 0
+# =========================================================
+# 4. NODE HELPERS
+# =========================================================
+
+def mark_node_running(
+    state: AgentState,
+    node_id: str,
+) -> AgentState:
+    result = state.node_results.get(
+        node_id,
+        NodeResult(
+            node_id=node_id,
+            status=NodeStatus.PENDING,
+        ),
+    )
+
+    result.status = NodeStatus.RUNNING
+    result.started_at = result.started_at or _now()
+
+    state.current_node = node_id
+    state.status = AgentStatus.RUNNING
+    state.node_results[node_id] = result
+    state.updated_at = _now()
+
+    save_checkpoint(state)
+
+    return state
+
+
+def mark_node_completed(
+    state: AgentState,
+    node_id: str,
+    result_data=None,
+) -> AgentState:
+    result = state.node_results.get(
+        node_id,
+        NodeResult(
+            node_id=node_id,
+            status=NodeStatus.PENDING,
+        ),
+    )
+
+    result.status = NodeStatus.COMPLETED
+    result.result = result_data
+    result.error = None
+    result.finished_at = _now()
+
+    state.node_results[node_id] = result
+    state.current_node = node_id
+    state.retry_count = 0
+    state.last_output = result_data
+    state.last_error = None
+    state.status = AgentStatus.RUNNING
+    state.updated_at = _now()
+
+    save_checkpoint(state)
+
+    return state
+
+
+def mark_runtime_completed(
+    state: AgentState,
+) -> AgentState:
+    state.status = AgentStatus.COMPLETED
+    state.success = True
+    state.finished_at = _now()
+    state.updated_at = _now()
+
+    save_checkpoint(state)
+
+    return state

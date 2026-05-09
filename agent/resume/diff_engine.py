@@ -1,83 +1,137 @@
 import os
+
 from typing import Dict, List, Any
 
 
 class DiffEngine:
     """
-    Git-like diff engine
+    Production-grade Diff Engine
 
     职责：
-    - 对比 registry snapshot vs filesystem
-    - 输出 missing / modified / extra
+    -----------------------------------
+    1. snapshot vs workspace diff
+    2. missing detection
+    3. modified detection
+    4. extra file detection
     """
 
-    def __init__(self, registry, workspace: str = "./webapp"):
+    def __init__(
+        self,
+        registry,
+        workspace: str,
+    ):
         self.registry = registry
         self.workspace = workspace
 
-    # =========================================================
-    # public API
-    # =========================================================
+    # =====================================================
+    # PUBLIC
+    # =====================================================
 
-    def diff_step(self, step: int) -> Dict[str, List[str]]:
+    def diff_step(
+        self,
+        step: int,
+    ) -> Dict[str, Any]:
         """
-        对比某个 step 的文件状态
+        对比：
+
+        expected workspace snapshot
+            VS
+        actual workspace
         """
 
-        step_data = self._get_step(step)
-        if not step_data:
-            return {
-                "missing": [],
-                "modified": [],
-                "extra": []
-            }
+        expected_files = (
+            self.registry
+            .build_workspace_snapshot(step)
+        )
 
-        expected_files = step_data.get("files", {})
+        actual_files = self._scan_workspace()
 
         missing = []
         modified = []
+        extra = []
 
-        # 1. check missing / modified
-        for path, old_hash in expected_files.items():
+        # ==========================================
+        # missing / modified
+        # ==========================================
+
+        for path, info in expected_files.items():
+            expected_hash = info["hash"]
+
+            # --------------------------------------
+            # missing
+            # --------------------------------------
 
             if not os.path.exists(path):
+
                 missing.append(path)
+
                 continue
+
+            # --------------------------------------
+            # modified
+            # --------------------------------------
 
             current_hash = self.registry._hash(path)
 
-            if current_hash != old_hash:
+            if current_hash != expected_hash:
+
                 modified.append(path)
 
-        # 2. optional: detect extra files (轻量实现)
-        actual_files = self._scan_workspace()
+        # ==========================================
+        # extra
+        # ==========================================
 
-        extra = [
-            f for f in actual_files
-            if f not in expected_files
-        ]
+        for path in actual_files:
+
+            if path not in expected_files:
+
+                extra.append(path)
+
+        # ==========================================
+        # result
+        # ==========================================
+
+        ok = (
+            not missing
+            and not modified
+            and not extra
+        )
 
         return {
+            "ok": ok,
+
             "missing": missing,
             "modified": modified,
-            "extra": extra
+            "extra": extra,
+
+            "expected_files": list(
+                expected_files.keys()
+            ),
+
+            "actual_files": actual_files,
         }
 
-    # =========================================================
-    # helpers
-    # =========================================================
+    # =====================================================
+    # WORKSPACE SCAN
+    # =====================================================
 
-    def _get_step(self, step: int) -> Dict:
-        return self.registry.data["steps"].get(str(step), {})
-
-    def _scan_workspace(self) -> List[str]:
+    def _scan_workspace(
+        self,
+    ) -> List[str]:
         """
-        扫描 workspace 当前所有文件
+        扫描当前 workspace
         """
-        files = []
 
-        for root, _, fs in os.walk(self.workspace):
-            for f in fs:
-                files.append(os.path.join(root, f))
+        results = []
 
-        return files
+        for root, _, files in os.walk(
+            self.workspace
+        ):
+
+            for f in files:
+
+                results.append(
+                    os.path.join(root, f)
+                )
+
+        return results

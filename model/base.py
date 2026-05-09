@@ -1,7 +1,7 @@
 from abc import ABC, abstractmethod
 class BaseModel:
     @abstractmethod
-    def complete(
+    def generate(
             self,
             system_prompt: str,
             user_message: str,

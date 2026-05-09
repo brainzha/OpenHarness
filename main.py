@@ -75,7 +75,8 @@ UI 风格：
         workspace="./webapp"
     )
 
-    diff_engine = DiffEngine(registry)
+    diff_engine = DiffEngine(registry,
+                             workspace="./webapp")
     restore_engine = RestoreEngine(registry)
 
     # =========================================================
@@ -98,7 +99,35 @@ UI 风格：
     # 5. Corruption Detection (Git-like Recovery)
     # =========================================================
 
-    corrupted_step = registry.get_corrupted_step()
+    corrupted_step = None
+    print(f"get_all_steps {registry.get_all_steps()}")
+    for step in registry.get_all_steps():
+        print(f"step {step}")
+        diff = diff_engine.diff_step(step)
+
+        has_changes = (
+            diff["missing"]
+            or diff["modified"]
+            or diff["extra"]
+        )
+
+        if has_changes:
+
+            corrupted_step = step
+
+            print(
+                f"[Main] corruption detected "
+                f"at step={step}"
+            )
+
+            print(
+                f"[Main] diff result: "
+                f"missing={len(diff['missing'])}, "
+                f"modified={len(diff['modified'])}, "
+                f"extra={len(diff['extra'])}"
+            )
+
+            break
     print(
             f"[Main] corruption detected at step={corrupted_step}"
         )
@@ -168,7 +197,7 @@ UI 风格：
     # =========================================================
 
     print("\n[RESULT]")
-    print(result)
+    print(result.get("error"))
 
 if __name__ == "__main__":
     main()

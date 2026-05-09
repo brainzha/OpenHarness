@@ -109,7 +109,7 @@ class QwenModel(BaseModel):
             base_url=self.BASE_URL,
         )
 
-    def complete(
+    def generate(
         self,
         system_prompt: str,
         user_message: str,
@@ -221,16 +221,6 @@ class QwenModel(BaseModel):
         content = response.choices[0].message.content
         return content or ""
 
-    def create_plan(self, project_requirement: str) -> str:
-        """
-        Planner 模式：生成开发任务计划
-        """
-        return self.complete(
-            system_prompt=self.PLAN_SYSTEM,
-            user_message=project_requirement,
-            stream=True,
-        )
-
     def execute_task(self, task_description: str, context: str = "") -> str:
         """
         Executor 模式：执行单个开发任务
@@ -244,7 +234,7 @@ class QwenModel(BaseModel):
 {context}
 """
 
-        return self.complete(
+        return self.generate(
             system_prompt=self.EXECUTE_SYSTEM,
             user_message=prompt,
             stream=True,

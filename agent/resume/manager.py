@@ -1,215 +1,507 @@
+# =========================================================
+# resume/manager.py
+# =========================================================
+
 """
-resume/manager.py
+Production-grade Resume Manager
 
-ResumeManager（核心）
-Resume 模块的统一入口，整合：
-  - checkpoint 检测与加载
-  - resume 策略决策
-  - crash recovery
-  - 状态持久化
-  - task continuation 支持
+职责：
+------------------------------------------------
+1. Runtime State Persistence
+2. Resume Strategy
+3. Crash Recovery
+4. Runtime Snapshot
+5. Checkpoint Lifecycle
+6. Graph Runtime Recovery
 
-Agent 只需与 ResumeManager 交互，不直接调用底层子模块。
+设计原则：
+------------------------------------------------
+- AgentState 是唯一真相源（SSOT）
+- ResumeManager 不负责业务逻辑
+- Runtime / Agent / Planner 解耦
+- 所有持久化统一收口
 """
 
 import time
 import uuid
-from typing import Any, Callable, Dict, Optional
 
-from .agent_state import AgentState, StepResult
+from typing import (
+    Dict,
+    Optional,
+    Any,
+)
+
+from .agent_state import (
+    AgentState,
+    AgentStatus,
+    NodeResult,
+    NodeStatus,
+)
+
 from .checkpoint import (
     delete_checkpoint,
     has_checkpoint,
     load_state_from_checkpoint,
     save_checkpoint,
 )
-from .recovery import recover_from_crash, handle_tool_failure
-from .snapshot import RuntimeSnapshot, save_snapshot, load_snapshot, capture_env_state
-from .strategy import ResumeStrategy, ResumeDecision, decide_resume_strategy, describe_decision
+
+from .snapshot import (
+    RuntimeSnapshot,
+    save_snapshot,
+    load_snapshot,
+    capture_env_state,
+)
+
+from .recovery import (
+    recover_from_crash,
+)
+
+from .strategy import (
+    ResumeStrategy,
+    ResumeDecision,
+    decide_resume_strategy,
+)
 
 
 class ResumeManager:
-    """
-    Resume 模块的门面（Facade）。
-    Agent 通过此类完成所有与断点续跑相关的操作。
-    """
 
-    def __init__(self, goal: str = "", auto_checkpoint: bool = True):
-        """
-        Args:
-            goal:             当前任务目标字符串
-            auto_checkpoint:  每步执行后是否自动保存 checkpoint
-        """
+    # =====================================================
+    # INIT
+    # =====================================================
+
+    def __init__(
+        self,
+        goal: str = "",
+        auto_checkpoint: bool = True,
+    ):
+
         self.goal = goal
-        self.auto_checkpoint = auto_checkpoint
-        self.state: Optional[AgentState] = None
-        self._decision: Optional[ResumeDecision] = None
 
-    # ─────────────────────────────────────────
-    # 启动：判断 Fresh Start 还是 Resume
-    # ─────────────────────────────────────────
+        self.auto_checkpoint = (
+            auto_checkpoint
+        )
+
+        self.state: Optional[
+            AgentState
+        ] = None
+
+        self._decision: Optional[
+            ResumeDecision
+        ] = None
+
+    # =====================================================
+    # INITIALIZE
+    # =====================================================
 
     def initialize(self) -> ResumeDecision:
         """
-        Agent 启动时调用，返回 ResumeDecision 告知上层走哪条路径。
+        Agent 启动入口
 
-        调用后 self.state 会被设置：
-          - FULL_RESUME / PARTIAL_REPLAN → 已加载的历史 state
-          - HARD_RESET                   → None（由 Agent 创建新 state）
+        返回：
+        - FULL_RESUME
+        - PARTIAL_REPLAN
+        - HARD_RESET
         """
-        decision = decide_resume_strategy(goal=self.goal)
-        self._decision = decision
-        # print(f"[Resumemanager] resume_strategy {describe_decision(decision)}")
 
-        if decision.mode in (ResumeStrategy.FULL_RESUME, ResumeStrategy.PARTIAL_REPLAN):
+        decision = (
+            decide_resume_strategy(
+                goal=self.goal
+            )
+        )
+
+        self._decision = decision
+
+        # -------------------------------------------------
+        # RESUME
+        # -------------------------------------------------
+
+        if decision.mode in (
+
+            ResumeStrategy.FULL_RESUME,
+
+            ResumeStrategy.PARTIAL_REPLAN,
+        ):
+
             self.state = decision.state
+
+            print(
+                "[ResumeManager] "
+                "resume existing state"
+            )
+
+        # -------------------------------------------------
+        # FRESH START
+        # -------------------------------------------------
+
         else:
-            # HARD_RESET：创建全新 state
-            self.state = self._create_fresh_state()
+
+            self.state = (
+                self._create_fresh_state()
+            )
+
+            print(
+                "[ResumeManager] "
+                "fresh state created"
+            )
 
         return decision
 
-    def _create_fresh_state(self) -> AgentState:
-        """创建一个新的 AgentState 并初始化元信息"""
-        state = AgentState(
-            goal=self.goal,
-            session_id=str(uuid.uuid4())[:8],
-            created_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
-            updated_at=time.strftime("%Y-%m-%dT%H:%M:%S"),
+    # =====================================================
+    # CREATE STATE
+    # =====================================================
+
+    def _create_fresh_state(
+        self,
+    ) -> AgentState:
+
+        now = time.strftime(
+            "%Y-%m-%dT%H:%M:%S"
         )
-        return state
 
-    # ─────────────────────────────────────────
-    # Crash Recovery
-    # ─────────────────────────────────────────
+        return AgentState(
 
-    def try_crash_recovery(self) -> Optional[AgentState]:
-        """
-        主动触发 crash recovery（例如检测到异常退出标志时调用）。
-        成功则更新 self.state 并返回，失败返回 None。
-        """
-        state = recover_from_crash()
-        if state is not None:
-            self.state = state
-        return state
+            goal=self.goal,
 
-    # ─────────────────────────────────────────
-    # Checkpoint 持久化
-    # ─────────────────────────────────────────
+            status=AgentStatus.IDLE,
 
-    def save(self, memory_snapshot: Optional[Dict] = None, metadata: Optional[Dict] = None):
-        """
-        保存当前 state 到 checkpoint。
-        Agent 每一步执行完后调用（auto_checkpoint=True 时由 after_step 自动触发）。
-        """
-        print(f"[Resumemanager] save {self.state}")
-        if self.state is None:
-            return
-        self.state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
-        
-        save_checkpoint(self.state, memory_snapshot=memory_snapshot, extra_metadata=metadata)
+            session_id=str(
+                uuid.uuid4()
+            )[:8],
 
-    def load_previous(self) -> Optional[AgentState]:
-        """手动加载最近一次 checkpoint（调试用）"""
+            created_at=now,
+
+            updated_at=now,
+        )
+
+    # =====================================================
+    # LOAD
+    # =====================================================
+
+    def load(self) -> Optional[AgentState]:
+
         return load_state_from_checkpoint()
 
-    def clear(self):
-        """任务完成后清除 checkpoint，避免下次误 resume"""
-        delete_checkpoint()
-        self.state = None
-        print("[ResumeManager] Checkpoint cleared.")
+    # =====================================================
+    # SAVE
+    # =====================================================
 
-    # ─────────────────────────────────────────
-    # Step 生命周期钩子
-    # ─────────────────────────────────────────
-
-    def before_step(self, step_index: int, step_info: Dict) -> RuntimeSnapshot:
-        """
-        每步执行前调用，创建并返回该步骤的 RuntimeSnapshot。
-        顺便采集一次环境状态作为 baseline。
-        """
-        snap = RuntimeSnapshot(
-            step_id=str(step_index),
-            session_id=self.state.session_id if self.state else "",
-        )
-        snap.set_env_state(capture_env_state())
-        return snap
-
-    def after_step(
+    def save(
         self,
-        step_result: StepResult,
-        snapshot: Optional[RuntimeSnapshot] = None,
-        memory_snapshot: Optional[Dict] = None,
+        metadata: Optional[
+            Dict
+        ] = None,
     ):
         """
-        每步执行后调用：
-          1. 更新 AgentState（追加完成步骤，推进 current_step）
-          2. 保存 RuntimeSnapshot
-          3. 如果 auto_checkpoint=True，自动持久化 checkpoint
+        统一持久化入口
         """
+
         if self.state is None:
             return
 
-        if step_result.status == "success":
-            self.state.completed_steps.append(step_result)
-            self.state.current_step += 1
-            self.state.retry_count = 0  # 成功后重置重试计数
-            self.state.last_output = step_result.output
-        else:
-            # 失败的步骤记录，但 current_step 不推进
-            self.state.failed_steps.append(step_result)
-
-        # 保存 snapshot
-        if snapshot is not None:
-            save_snapshot(snapshot)
-
-        # 自动 checkpoint
-        if self.auto_checkpoint:
-            self.save(memory_snapshot=memory_snapshot)
-
-    # ─────────────────────────────────────────
-    # Tool Failure 处理
-    # ─────────────────────────────────────────
-
-    def on_tool_failure(self, failed_step: StepResult) -> str:
-        """
-        工具失败时调用，返回建议动作：
-          "retry" | "skip" | "abort"
-        同时更新 self.state。
-        """
-        if self.state is None:
-            return "abort"
-
-        action, self.state = handle_tool_failure(self.state, failed_step)
-        # 失败后立即保存，确保 retry_count 等信息不丢
-        self.save()
-        return action
-
-    # ─────────────────────────────────────────
-    # 状态查询
-    # ─────────────────────────────────────────
-
-    @property
-    def current_step(self) -> int:
-        return self.state.current_step if self.state else 0
-
-    @property
-    def is_resuming(self) -> bool:
-        """当前是否处于 resume 模式（非首次启动）"""
-        return (
-            self._decision is not None
-            and self._decision.mode != ResumeMode.HARD_RESET
+        self.state.updated_at = (
+            time.strftime(
+                "%Y-%m-%dT%H:%M:%S"
+            )
         )
 
-    def progress_summary(self) -> str:
-        """返回当前执行进度的简洁摘要"""
+        save_checkpoint(
+            state=self.state,
+            extra_metadata=metadata,
+        )
+
+    # =====================================================
+    # SAVE PLAN
+    # =====================================================
+
+    def save_plan(
+        self,
+        full_plan: Dict,
+    ):
+        """
+        Planner 完成后调用
+        """
+
         if self.state is None:
-            return "No active state."
-        total = len(self.state.full_plan)
-        done = self.state.current_step
-        pct = (done / total * 100) if total else 0
+            return
+
+        self.state.full_plan = (
+            full_plan
+        )
+
+        self.save()
+
+    # =====================================================
+    # UPDATE NODE
+    # =====================================================
+
+    def update_node_result(
+        self,
+        node_id: str,
+        status: NodeStatus,
+        result: Any = None,
+        error: Optional[str] = None,
+    ):
+        """
+        Runtime 每个 node 执行后调用
+        """
+
+        if self.state is None:
+            return
+
+        existing = (
+            self.state.node_results.get(
+                node_id
+            )
+        )
+
+        retry_count = (
+            existing.retry_count + 1
+            if existing
+            else 0
+        )
+
+        node_result = NodeResult(
+
+            node_id=node_id,
+
+            status=status,
+
+            result=result,
+
+            error=error,
+
+            retry_count=retry_count,
+
+            finished_at=time.strftime(
+                "%Y-%m-%dT%H:%M:%S"
+            ),
+        )
+
+        self.state.node_results[
+            node_id
+        ] = node_result
+
+        self.state.current_node = (
+            node_id
+        )
+
+        # -------------------------------------------------
+        # GLOBAL STATUS
+        # -------------------------------------------------
+
+        if status == NodeStatus.FAILED:
+
+            self.state.status = (
+                AgentStatus.REPAIR
+            )
+
+            self.state.last_error = (
+                error
+            )
+
+        else:
+
+            self.state.status = (
+                AgentStatus.RUNNING
+            )
+
+        # auto save
+        if self.auto_checkpoint:
+            self.save()
+
+    # =====================================================
+    # COMPLETE
+    # =====================================================
+
+    def mark_completed(self):
+
+        if self.state is None:
+            return
+
+        self.state.status = (
+            AgentStatus.COMPLETED
+        )
+
+        self.state.success = True
+
+        self.state.finished_at = (
+            time.strftime(
+                "%Y-%m-%dT%H:%M:%S"
+            )
+        )
+
+        self.save()
+
+    # =====================================================
+    # FAIL
+    # =====================================================
+
+    def mark_failed(
+        self,
+        error: str,
+    ):
+
+        if self.state is None:
+            return
+
+        self.state.status = (
+            AgentStatus.FAILED
+        )
+
+        self.state.success = False
+
+        self.state.last_error = (
+            error
+        )
+
+        self.save()
+
+    # =====================================================
+    # SNAPSHOT
+    # =====================================================
+
+    def create_snapshot(
+        self,
+        node_id: str,
+    ) -> RuntimeSnapshot:
+
+        snap = RuntimeSnapshot(
+
+            step_id=node_id,
+
+            session_id=(
+                self.state.session_id
+                if self.state
+                else ""
+            ),
+        )
+
+        snap.set_env_state(
+            capture_env_state()
+        )
+
+        return snap
+
+    def save_snapshot(
+        self,
+        snapshot: RuntimeSnapshot,
+    ):
+
+        save_snapshot(snapshot)
+
+    # =====================================================
+    # CRASH RECOVERY
+    # =====================================================
+
+    def try_crash_recovery(
+        self,
+    ) -> Optional[AgentState]:
+
+        state = recover_from_crash()
+
+        if state:
+
+            self.state = state
+
+            print(
+                "[ResumeManager] "
+                "crash recovery success"
+            )
+
+        return state
+
+    # =====================================================
+    # CLEAR
+    # =====================================================
+
+    def clear(self):
+
+        delete_checkpoint()
+
+        self.state = None
+
+        print(
+            "[ResumeManager] "
+            "checkpoint cleared"
+        )
+
+    # =====================================================
+    # QUERY
+    # =====================================================
+
+    @property
+    def current_node(self):
+
+        if not self.state:
+            return ""
+
         return (
-            f"Progress: {done}/{total} steps ({pct:.1f}%) | "
-            f"Failed: {len(self.state.failed_steps)} | "
-            f"Retries: {self.state.retry_count}"
+            self.state.current_node
+        )
+
+    @property
+    def is_resuming(self):
+
+        return (
+
+            self._decision is not None
+
+            and
+
+            self._decision.mode
+            != ResumeStrategy.HARD_RESET
+        )
+
+    # =====================================================
+    # SUMMARY
+    # =====================================================
+
+    def progress_summary(self):
+
+        if self.state is None:
+
+            return "No active state."
+
+        total_nodes = len(
+
+            self.state.full_plan.get(
+                "data",
+                [],
+            )
+        )
+
+        completed = len([
+
+            n for n in
+            self.state.node_results.values()
+
+            if n.status
+            == NodeStatus.COMPLETED
+        ])
+
+        failed = len([
+
+            n for n in
+            self.state.node_results.values()
+
+            if n.status
+            == NodeStatus.FAILED
+        ])
+
+        percent = (
+            completed / total_nodes * 100
+            if total_nodes
+            else 0
+        )
+
+        return (
+
+            f"Progress: "
+            f"{completed}/{total_nodes} "
+
+            f"({percent:.1f}%) | "
+
+            f"Failed={failed} | "
+
+            f"Status={self.state.status.value}"
         )

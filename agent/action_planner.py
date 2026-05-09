@@ -1,3 +1,4 @@
+import json
 from typing import Dict, List, Any, Optional
 
 
@@ -6,110 +7,237 @@ class ActionPlanner:
     ActionPlanner
 
     职责：
-    1. 将高层 Step（任务描述）转换成可执行的 Action 列表
-    2. 输出标准化结构，供 Policy / Sandbox / Resume 使用
-    3. 避免把自然语言直接当 bash 命令执行
+    -----------------------------------
+    1. Step -> Structured Task Result
+    2. Task Result -> Safe Executable Actions
+    3. 不允许 LLM 直接输出危险 bash
+    4. 生成标准化 Action IR
 
-    输入：
-    step = {
-        "id": 1,
-        "name": "项目初始化与基础架构配置",
-        "description": "使用 Vite 初始化 React 18 + TypeScript 项目..."
-    }
-
-    输出：
-    [
-        {
-            "type": "bash",
-            "command": "npm create vite@latest webapp -- --template react-ts --yes",
-            "cwd": ".",
-            "files": [],
-            "step_id": 1,
-            "precondition": {
-                "path_not_exists": "webapp/package.json"
-            }
-        },
-        ...
-    ]
+    架构：
+    -----------------------------------
+    Step
+      ↓
+    LLM Planning
+      ↓
+    Task Result (IR)
+      ↓
+    compile_task_result_to_actions()
+      ↓
+    Runtime Actions
     """
 
-    def __init__(self):
-        pass
+    def __init__(self,model):
+        self.model = model
 
     def create_actions(self, step: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
-        将一个 Step 转换成多个可执行 Action
+        Step -> Actions
 
-        参数：
-            step (dict)
-
-        返回：
-            List[dict]
+        流程：
+        -----------------------------------
+        Step
+          ↓
+        LLM生成 TaskResult(IR)
+          ↓
+        编译成标准 Actions
         """
-        description = step.get("description", "")
-        step_id = step.get("id")
-        step_name = step.get("name", "")
+
+        print(
+            f"[ActionPlanner] creating actions "
+            f"for step={step.get('id')}"
+        )
+        # 1. LLM生成结构化任务
+        task_result = self._generate_task_result(
+            step
+        )
+        
+        # 2. IR -> Runtime Actions
+        actions = self.compile_task_result_to_actions(
+            task_result,
+            step,
+        )
+
+        return actions
+
+    
+    # =====================================================
+    # LLM Planning
+    # =====================================================
+
+    def _generate_task_result(
+        self,
+        step: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """
+        使用 LLM:
+        Step -> Structured Task Result
+        """
+        print(f"[ActionPlanner] generate task")
+        prompt = self._build_action_prompt(step)
+        
+        response = self.model.execute_task(
+            task_description=prompt,
+            context="")
+
+        try:
+            result = json.loads(response)
+
+        except Exception as e:
+            raise Exception(
+                f"[ActionPlanner] invalid JSON response: {e}\n"
+                f"response={response}"
+            )
+
+        self._validate_task_result(result)
+
+        return result
+
+    # =====================================================
+    # Prompt Builder
+    # =====================================================
+
+    def _build_action_prompt(
+        self,
+        step: Dict[str, Any],
+    ) -> str:
+        """
+        构造 Action Planning Prompt
+        """
+
+        return f"""
+你是 Production-grade Coding Agent 的 Action Planner。
+
+你的任务：
+将一个高层 Step 转换成结构化 Task Result。
+
+Step:
+{json.dumps(step, ensure_ascii=False, indent=2)}
+
+你必须输出 JSON：
+
+{{
+  "files": [
+    {{
+      "path": "src/App.tsx",
+      "content": "..."
+    }}
+  ],
+  "commands": [
+    "npm install",
+    "npm run build"
+  ]
+}}
+    要求：
+
+1. 只输出 JSON
+2. 不允许 markdown
+3. 不允许解释
+4. commands 必须安全
+5. files 必须是完整文件
+6. 不允许 rm -rf
+7. 不允许危险 shell
+8. 所有输出必须可执行
+"""
+    
+    # =====================================================
+    # IR Validation
+    # =====================================================
+    def _validate_task_result(
+        self,
+        result: Dict[str, Any],
+    ):
+        """
+        校验 LLM 输出
+        """
+
+        if not isinstance(result, dict):
+            raise ValueError(
+                "task_result must be dict"
+            )
+
+        if "files" not in result:
+            result["files"] = []
+
+        if "commands" not in result:
+            result["commands"] = []
+
+        if not isinstance(result["files"], list):
+            raise ValueError(
+                "files must be list"
+            )
+
+        if not isinstance(result["commands"], list):
+            raise ValueError(
+                "commands must be list"
+            )
+            
+    def compile_task_result_to_actions(
+        self,
+        task_result: Dict[str, Any],
+        step: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """
+        Task Result -> Runtime Actions
+        """
 
         actions = []
 
-        # -----------------------------
-        # Rule-based 基础版本（可先跑通）
-        # 后续可升级：LLM Action Planner
-        # -----------------------------
+        step_id = step.get("id")
 
-        # 初始化 React + Vite 项目
-        if "Vite" in description or "React" in description:
+        # ---------------------------------------------
+        # FILE ACTIONS
+        # ---------------------------------------------
+
+        for file in task_result.get("files", []):
+
+            file_path = file["path"]
+            content = file["content"]
+
+            command = f'''
+mkdir -p $(dirname "{file_path}")
+
+cat > "{file_path}" << 'EOF'
+{content}
+EOF
+'''
+
             actions.append(
                 self._build_bash_action(
-                    command="npm create vite@latest webapp -- --template react-ts --yes",
+                    command=command,
                     step_id=step_id,
                     cwd=".",
-                    precondition={"path_not_exists": "webapp/package.json"},
+                    files=[file_path],
+                    precondition={},
                 )
             )
-            actions.append(
-                self._build_bash_action(
-                    command="npm install",
-                    step_id=step_id,
-                    cwd="webapp",
-                    precondition={"path_exists": "webapp/package.json"},
-                )
-            )
+        # ---------------------------------------------
+        # COMMAND ACTIONS
+        # ---------------------------------------------
 
-        # ESLint 配置
-        if "ESLint" in description:
-            actions.append(
-                self._build_bash_action(
-                    command="npm install -D eslint",
-                    step_id=step_id,
-                    cwd="webapp",
-                    precondition={"path_not_exists": "webapp/node_modules/eslint"},
-                )
-            )
+        for cmd in task_result.get("commands", []):
 
-        # Prettier 配置
-        if "Prettier" in description:
             actions.append(
                 self._build_bash_action(
-                    command="npm install -D prettier",
-                    step_id=step_id,
-                    cwd="webapp",
-                    precondition={"path_not_exists": "webapp/node_modules/prettier"},
-                )
-            )
-
-        # 如果没有命中任何规则
-        if not actions:
-            actions.append(
-                self._build_bash_action(
-                    command=f'echo "No executable action matched: {step_name}"',
+                    command=cmd,
                     step_id=step_id,
                     cwd=".",
+                    files=[],
+                    precondition={},
                 )
             )
+
+        print(
+            f"[ActionPlanner] generated "
+            f"{len(actions)} actions"
+        )
 
         return actions
     
+    
+    # =====================================================
+    # Action Builder
+    # =====================================================
+
     def _build_bash_action(
         self,
         command: str,
@@ -119,64 +247,14 @@ class ActionPlanner:
         precondition: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """
-        构造标准 bash action
-
-        参数：
-            command      - 要执行的 shell 命令
-            step_id      - 所属 step 的 id
-            cwd          - 工作目录，默认 "."
-            files        - 关联文件列表，默认 []
-            precondition - 执行前置条件，例如：
-                           {"path_not_exists": "webapp/package.json"}
-                           {"path_exists":     "webapp/package.json"}
+        标准化 Action
         """
+
         return {
             "type": "bash",
             "command": command,
             "cwd": cwd,
-            "files": files if files is not None else [],
+            "files": files or [],
             "step_id": step_id,
-            "precondition": precondition if precondition is not None else {},
+            "precondition": precondition or {},
         }
-        
-    def compile_task_result_to_actions(
-        self,
-        task_result,
-        step
-    ):
-        actions = []
-
-        step_id = step.get("id")
-
-        for file in task_result.get("files", []):
-            file_path = file["path"]
-            content = file["content"]
-
-            command = f"""
-mkdir -p $(dirname "{file_path}")
-
-cat > "{file_path}" << 'EOF'
-{content}
-EOF
-"""
-
-            actions.append(
-                self._build_bash_action(
-                    command=command,
-                    step_id=step_id,
-                    cwd="."
-                )
-            )
-
-        for cmd in task_result.get("commands", []):
-            actions.append(
-                self._build_bash_action(
-                    command=cmd,
-                    step_id=step_id,
-                    cwd="."
-                )
-            )
-
-        print(f"[ActionPlanner] actions: {actions}")
-
-        return actions

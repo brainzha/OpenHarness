@@ -1,82 +1,202 @@
-from typing import Optional
-from agent.resume.agent_state import AgentState
-from agent.resume import ResumeManager,CheckpointMode
-from runtime.node import ExecNode
-from runtime.graph import ExecutionGraph
+# ============================================
+# runtime/engine.py
+# ============================================
+
 from runtime.scheduler import DAGScheduler
 from runtime.executor import NodeExecutor
-from runtime.healer import GraphHealer
+from runtime.node import NodeStatus
+
+from harness.policy import PolicyEngine
 
 
 class ExecutionEngine:
-    """
-    Production-grade Runtime Engine
-    """
 
     def __init__(
         self,
-        planner,
-        action_planner,
-        executor,
-        resume_manager: ResumeManager,
+        sandbox,
+        model,
+        graph_compiler,
+        policy_engine=None,
     ):
-        self.planner = planner
-        self.action_planner = action_planner
-        self.executor = executor
-        self.resume_manager = resume_manager
 
-        self.node_executor = NodeExecutor(
-            action_planner=action_planner,
-            executor=executor,
+        self.graph_compiler = (
+            graph_compiler
         )
 
-    def run(
+        self.executor = NodeExecutor(
+            sandbox=sandbox,
+            model=model,
+        )
+
+        self.policy_engine = (
+            policy_engine
+            or PolicyEngine({})
+        )
+
+    # ==================================================
+    # PUBLIC ENTRY
+    # ==================================================
+
+    def execute_plan(
         self,
-        goal: str,
-        state: Optional[AgentState] = None,
+        graph,
+        progress_callback=None,
+        context=None,
     ):
-        state = state or AgentState(goal=goal)
 
-        if state.plan:
-            print("[Runtime] Using cached plan")
-            plan = state.plan
-        else:
-            print("[Runtime] Creating new plan")
-            plan = self.planner.create_plan(goal)
-            state.plan = plan
-
-        graph = ExecutionGraph().build_from_plan(plan)
+        context = context or {}
+        print(f"[ExecutionEngine] {graph.describe()}")
+        
         scheduler = DAGScheduler(graph)
-        healer = GraphHealer()
+
+        # ----------------------------------------------
+        # DAG LOOP
+        # ----------------------------------------------
 
         while not graph.is_complete():
-            ready_nodes = scheduler.next_nodes()
+
+            ready_nodes = (
+                scheduler.next_nodes()
+            )
 
             if not ready_nodes:
-                print("[Runtime] No executable nodes left")
-                break
 
+                pending = [
+                    node.id
+                    for node in graph.nodes.values()
+                    if node.status
+                    == NodeStatus.PENDING
+                ]
+
+                raise Exception(
+                    "graph deadlock detected\n"
+                    f"pending_nodes={pending}"
+                )
+
+            # ------------------------------------------
+            # EXECUTE READY NODES
+            # ------------------------------------------
+            print(f"[ExecutionEngine] ready_nodes {ready_nodes}")
             for node in ready_nodes:
-                try:
-                    print(f"[Runtime] Executing {node.id}")
-                    self.node_executor.execute(node)
 
-                    state.current_step = node.step_index + 1
-                    self.resume_manager.save(
-                        state,
-                        mode=CheckpointMode.AUTO,
+                if node.status in (
+                    NodeStatus.COMPLETED,
+                    NodeStatus.RUNNING,
+                ):
+                    continue
+
+                try:
+
+                    print(
+                        f"\n"
+                        f"[Runtime] execute "
+                        f"node={node.id}\n"
                     )
 
-                except Exception as e:
-                    healed = healer.try_heal(node, e)
+                    # ==================================
+                    # POLICY CHECK
+                    # ==================================
 
-                    if not healed:
-                        state.last_error = str(e)
-                        self.resume_manager.save(
-                            state,
-                            mode=CheckpointMode.ERROR,
+                    allowed, reason = (
+                        self.policy_engine.check(
+                            action=node.step,
+                            state=context,
                         )
-                        raise
+                    )
+                    print(f"allowed {allowed} reason {reason}")
+                    if not allowed:
 
-        print("[Runtime] Execution completed")
-        return state
+                        node.status = (
+                            NodeStatus.BLOCKED
+                        )
+
+                        node.error = reason
+
+                        node.result = {
+                            "blocked": True,
+                            "reason": reason,
+                        }
+
+                        print(
+                            f"[Policy] blocked "
+                            f"{node.id}"
+                            f"{reason}"
+                        )
+
+                        if progress_callback:
+                            progress_callback(
+                                graph
+                            )
+
+                        continue
+
+                    # ==================================
+                    # EXECUTION
+                    # ==================================
+
+                    node.status = (
+                        NodeStatus.RUNNING
+                    )
+
+                    result = (
+                        self.executor.execute(
+                            node
+                        )
+                    )
+
+                    node.result = result
+                    if not result.get("success", False):
+                        node.status = NodeStatus.FAILED
+                        node.error = result.get("error", "execution failed")
+                        raise Exception(node.error)
+                    
+                    node.status = (
+                        NodeStatus.COMPLETED
+                    )
+
+                    print(
+                        f"[Runtime] completed "
+                        f"{node.id}"
+                    )
+
+                    # ==================================
+                    # SAVE PROGRESS
+                    # ==================================
+
+                    if progress_callback:
+
+                        progress_callback(
+                            graph
+                        )
+
+                except Exception as e:
+
+                    node.status = (
+                        NodeStatus.FAILED
+                    )
+
+                    node.error = str(e)
+
+                    node.result = {
+                        "error": str(e)
+                    }
+
+                    print(
+                        f"[Runtime] failed "
+                        f"node={node.id}"
+                    )
+
+                    # save failed state
+                    if progress_callback:
+
+                        progress_callback(
+                            graph
+                        )
+
+                    raise Exception(
+                        f"node execution failed\n"
+                        f"node={node.id}\n"
+                        f"error={e}"
+                    )
+
+        return graph

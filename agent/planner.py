@@ -1,166 +1,318 @@
-from typing import Dict, List,Any 
+from typing import Dict, List, Any
 import json
+
+
 class Planner:
     """
-    战略层规划器
+    Production-grade Planner
 
-    职责：
     Goal
         ↓
-    Step Plan（稳定、可恢复）
-
-    重点：
-    1. 在 Planner 阶段直接生成：
-       - step
-       - file_paths
-
-    2. 不再在 runtime 调用：
-       _generate_file_paths()
-
-    3. full_plan 一旦生成：
-       永久固化（Resume 安全）
+    Execution DAG Plan
     """
+
+    VALID_EXECUTORS = {
+        "shell",
+        "codegen",
+        "test",
+        "noop",
+    }
 
     def __init__(self, model):
         self.model = model
 
     def create_plan(self, goal: str):
-        """
-        Goal -> Full Plan（包含 file_paths）
-
-        输出格式：
-
-        [
-          {
-            "id": 1,
-            "name": "Create Base Types",
-            "description": "创建基础类型定义",
-            "file_paths": [
-              "src/types/index.ts",
-              "src/api/index.ts"
-            ]
-          }
-        ]
-        """
 
         prompt = self._build_plan_prompt(goal)
 
-        print(f"[Planner] planning goal: {goal}")
+        print(f"[Planner] planning goal:\n{goal}")
 
         llm_output = self.model.execute_task(
             task_description=prompt,
-            context=""
+            context="",
         )
 
-        print(f"[Planner] raw output: {llm_output}")
+        print(f"[Planner] raw output:\n{llm_output}")
 
         try:
             plan = json.loads(llm_output)
+            validated = self._validate_plan(plan)
 
-            # 基础兜底校验（非常重要）
-            validated_plan = self._validate_plan(plan)
-            print(f"validated_plan {validated_plan}")
-            print(
-                f"[Planner] plan created: "
-                f"{len(validated_plan)} steps"
-            )
+            print(f"[Planner] {len(validated['data'])} steps")
 
-            return validated_plan
+            return validated
 
         except Exception as e:
-            raise Exception(
-                f"Planner create_plan failed: {str(e)}"
-            )
+            raise Exception(f"Planner create_plan failed: {e}")
 
     def _build_plan_prompt(self, goal: str):
-        """
-        强约束 Prompt（非常关键）
-
-        强制模型一次性输出：
-        Step + File Paths
-        """
 
         return f"""
-你是一个专业的软件架构规划器。
+You are a production-grade software architect.
 
-你的任务是：
+Convert the user goal into a DAG-based execution plan.
 
-根据用户目标（Goal），
-生成一个稳定、可执行、可 Resume 的开发计划。
+Return STRICT JSON only.
 
-要求：
+Root object format:
 
-1. 必须拆分成多个 Step
-2. 每个 Step 必须包含：
-   - id
-   - name
-   - description
-   - file_paths
+{{
+  "version": 1,
+  "data": []
+}}
 
-3. file_paths 必须：
-   - 稳定
-   - 合理
-   - 不重复
-   - 符合工程目录结构
-   - 所有文件统一放在 ./webapp 下
+Every step MUST contain:
 
-4. 不要生成文件内容
-5. 不要输出解释
-6. 只返回 JSON 数组
-7. 严格保证 JSON 可被 json.loads()
+- id
+- name
+- description
+- type
+- executor
+- command
+- depends_on
+- outputs
 
-输出格式：
+Field semantics:
 
-[
-  {{
-    "id": 1,
-    "name": "Create Base Types",
-    "description": "创建基础类型文件",
-    "file_paths": [
-      "src/types/index.ts",
-      "src/api/index.ts"
-    ]
-  }}
-]
+- type describes business semantics.
+  Examples:
+  - project_init
+  - code_generation
+  - styling
+  - state_management
+  - testing
+  - build
+  - validation
 
-用户目标：
+- executor describes how the runtime executes the step.
+  Must be one of:
+  - shell
+  - codegen
+  - test
+  - noop
+
+Rules:
+
+1. If executor is shell, command MUST be a list of shell commands.
+2. If executor is codegen, 
+-command should be omitted or [].
+- outputs defines the files that must be generated.
+- description explains the implementation goal.
+3. If executor is test, command MUST be a list of test/build commands.
+4. If executor is noop, command MUST be [].
+5. depends_on must form a valid DAG.
+6. Independent steps should NOT depend on each other.
+7. All file paths in outputs MUST be under ./webapp.
+8. outputs are expected artifacts after execution.
+9. Do NOT generate explanations.
+10. JSON must be parseable by json.loads().
+
+Example:
+
+{{
+  "version": 1,
+  "data": [
+    {{
+      "id": "init_project",
+      "name": "Initialize Project",
+      "description": "Scaffold Vite React TypeScript project and install dependencies",
+      "type": "project_init",
+      "executor": "shell",
+      "command": [
+        "npm create vite@latest webapp -- --template react-ts",
+        "cd webapp && npm install"
+      ],
+      "depends_on": [],
+      "outputs": [
+        "./webapp/package.json"
+      ]
+    }},
+    {{
+      "id": "setup_styles",
+      "name": "Setup Global Styles",
+      "description": "Create global CSS theme variables",
+      "type": "styling",
+      "executor": "codegen",
+      "command": [
+        
+      ],
+      "depends_on": [
+        "init_project"
+      ],
+      "outputs": [
+        "./webapp/src/styles/global.css"
+      ]
+    }}
+  ]
+}}
+
+USER GOAL
 
 {goal}
 """
 
-    def _validate_plan(self, plan):
-        """
-        兜底校验（生产环境必须有）
+    def _validate_plan(
+        self,
+        plan: Dict[str, Any],
+    ) -> Dict[str, Any]:
 
-        防止：
-        - LLM 漏字段
-        - file_paths 缺失
-        - 格式错误
-        """
+        if not isinstance(plan, dict):
+            raise Exception("plan must be dict")
 
-        if not isinstance(plan, list):
-            raise Exception("plan must be list")
+        if "data" not in plan:
+            raise Exception("missing data")
 
-        validated = []
+        if not isinstance(plan["data"], list):
+            raise Exception("data must be list")
 
-        for idx, step in enumerate(plan):
+        validated_steps = []
+        all_ids = set()
+
+        for idx, step in enumerate(plan["data"]):
+
             if not isinstance(step, dict):
+                raise Exception(f"step[{idx}] must be dict")
+
+            step_id = str(step.get("id", f"step_{idx}")).strip()
+
+            if not step_id:
+                raise Exception(f"step[{idx}] id cannot be empty")
+
+            if step_id in all_ids:
+                raise Exception(f"duplicate step id: {step_id}")
+
+            all_ids.add(step_id)
+
+            executor = step.get("executor")
+
+            # 兼容旧 plan：如果没有 executor，则从旧 type 推断
+            if not executor:
+                old_type = step.get("type", "codegen")
+                executor = old_type if old_type in self.VALID_EXECUTORS else "codegen"
+
+            if executor not in self.VALID_EXECUTORS:
                 raise Exception(
-                    f"step[{idx}] must be dict"
+                    f"invalid executor for step {step_id}: {executor}"
                 )
 
-            validated.append({
-                "id": step.get("id", idx + 1),
-                "name": step.get("name", f"Step {idx+1}"),
-                "description": step.get(
-                    "description",
-                    ""
-                ),
-                "file_paths": step.get(
-                    "file_paths",
-                    []
+            command = step.get("command", [])
+
+            if isinstance(command, str):
+                command = [command]
+
+            if not isinstance(command, list):
+                raise Exception(
+                    f"command must be list for step {step_id}"
                 )
-            })
-        return validated
-    
-    
+
+            depends_on = step.get("depends_on", [])
+
+            if isinstance(depends_on, str):
+                depends_on = [depends_on]
+
+            if not isinstance(depends_on, list):
+                raise Exception(
+                    f"depends_on must be list for step {step_id}"
+                )
+
+            outputs = step.get("outputs", [])
+
+            if isinstance(outputs, str):
+                outputs = [outputs]
+
+            if not isinstance(outputs, list):
+                raise Exception(
+                    f"outputs must be list for step {step_id}"
+                )
+
+            for output in outputs:
+                if not isinstance(output, str):
+                    raise Exception(
+                        f"output path must be string in step {step_id}"
+                    )
+
+                if not output.startswith("./webapp/") and not output.startswith("webapp/"):
+                    raise Exception(
+                        f"output path must be under ./webapp: {output}"
+                    )
+
+            if executor == "shell" and not command:
+                raise Exception(
+                    f"shell step must have command: {step_id}"
+                )
+
+            if executor == "noop":
+                command = []
+
+            validated_steps.append(
+                {
+                    "id": step_id,
+                    "name": step.get("name", step_id),
+                    "description": step.get("description", ""),
+                    "type": step.get("type", "code_generation"),
+                    "executor": executor,
+                    "command": command,
+                    "depends_on": depends_on,
+                    "outputs": outputs,
+                }
+            )
+
+        self._validate_dependencies(validated_steps)
+        self._validate_no_cycles(validated_steps)
+
+        return {
+            "version": plan.get("version", 1),
+            "data": validated_steps,
+        }
+
+    def _validate_dependencies(
+        self,
+        steps: List[Dict[str, Any]],
+    ) -> None:
+
+        all_ids = {step["id"] for step in steps}
+
+        for step in steps:
+            for dep in step["depends_on"]:
+                if dep not in all_ids:
+                    raise Exception(
+                        f"unknown dependency: {dep}"
+                    )
+
+                if dep == step["id"]:
+                    raise Exception(
+                        f"step cannot depend on itself: {step['id']}"
+                    )
+
+    def _validate_no_cycles(
+        self,
+        steps: List[Dict[str, Any]],
+    ) -> None:
+
+        graph = {
+            step["id"]: step["depends_on"]
+            for step in steps
+        }
+
+        visiting = set()
+        visited = set()
+
+        def dfs(node_id: str):
+            if node_id in visiting:
+                raise Exception(
+                    f"cycle detected at step: {node_id}"
+                )
+
+            if node_id in visited:
+                return
+
+            visiting.add(node_id)
+
+            for dep in graph.get(node_id, []):
+                dfs(dep)
+
+            visiting.remove(node_id)
+            visited.add(node_id)
+
+        for step_id in graph:
+            dfs(step_id)

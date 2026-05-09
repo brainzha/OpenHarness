@@ -50,3 +50,59 @@
 {"saved_at": "20260429_092100", "session_id": "e0c6abb7", "step": 0, "snapshot_file": "memory/snapshots/snapshot_20260429_092100_0.json"}
 {"saved_at": "20260429_092100", "session_id": "e0c6abb7", "step": 0, "snapshot_file": "memory/snapshots/snapshot_20260429_092100_0.json"}
 {"saved_at": "20260429_092401", "session_id": "8a5507c9", "step": 0, "snapshot_file": "memory/snapshots/snapshot_20260429_092401_0.json"}
+{"saved_at": "20260508_155318", "session_id": "", "step": 0, "snapshot_file": "memory/snapshots/snapshot_20260508_155318_0.json"}
+{"saved_at": "20260509_101918", "session_id": "", "step": 0, "snapshot_file": "memory/snapshots/snapshot_20260509_101918_0.json"}
+{"saved_at": "20260509_135043", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135043_none.json"}
+{"saved_at": "20260509_135129", "session_id": "", "status": "idle", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135129_none.json"}
+{"saved_at": "20260509_135129", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135129_none.json"}
+{"saved_at": "20260509_135305", "session_id": "", "status": "idle", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135305_none.json"}
+{"saved_at": "20260509_135902", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135902_none.json"}
+{"saved_at": "20260509_135902", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_135902_none.json"}
+{"saved_at": "20260509_140330", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140330_none.json"}
+{"saved_at": "20260509_140330", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140330_none.json"}
+{"saved_at": "20260509_140457", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140457_none.json"}
+{"saved_at": "20260509_140457", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140457_none.json"}
+{"saved_at": "20260509_140612", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140612_none.json"}
+{"saved_at": "20260509_140612", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140612_none.json"}
+{"saved_at": "20260509_140852", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140852_none.json"}
+{"saved_at": "20260509_140852", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_140852_none.json"}
+{"saved_at": "20260509_141130", "session_id": "", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_141130_none.json"}
+{"saved_at": "20260509_141130", "session_id": "", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_141130_none.json"}
+{"saved_at": "20260509_142315", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "idle", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_142315_none.json"}
+{"saved_at": "20260509_142315", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_142315_none.json"}
+{"saved_at": "20260509_142741", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_142741_none.json"}
+{"saved_at": "20260509_142741", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_142741_none.json"}
+{"saved_at": "20260509_143009", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143009_none.json"}
+{"saved_at": "20260509_143009", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143009_none.json"}
+{"saved_at": "20260509_143126", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143126_none.json"}
+{"saved_at": "20260509_143126", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143126_none.json"}
+{"saved_at": "20260509_143650", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143650_none.json"}
+{"saved_at": "20260509_143650", "session_id": "6fb586e1-ed53-42ea-81c6-0fb804cc4fb5", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_143650_none.json"}
+{"saved_at": "20260509_144659", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "idle", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_144659_none.json"}
+{"saved_at": "20260509_144659", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_144659_none.json"}
+{"saved_at": "20260509_145746", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145746_none.json"}
+{"saved_at": "20260509_145746", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145746_none.json"}
+{"saved_at": "20260509_145805", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145805_none.json"}
+{"saved_at": "20260509_145805", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145805_none.json"}
+{"saved_at": "20260509_145940", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145940_none.json"}
+{"saved_at": "20260509_145940", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_145940_none.json"}
+{"saved_at": "20260509_150257", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150257_none.json"}
+{"saved_at": "20260509_150257", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150257_none.json"}
+{"saved_at": "20260509_150319", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150319_none.json"}
+{"saved_at": "20260509_150319", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150319_none.json"}
+{"saved_at": "20260509_150951", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150951_none.json"}
+{"saved_at": "20260509_150951", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_150951_none.json"}
+{"saved_at": "20260509_151404", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_151404_none.json"}
+{"saved_at": "20260509_151502", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_151502_none.json"}
+{"saved_at": "20260509_151956", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_151956_none.json"}
+{"saved_at": "20260509_152054", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_152054_none.json"}
+{"saved_at": "20260509_152705", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_152705_none.json"}
+{"saved_at": "20260509_152709", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_152709_none.json"}
+{"saved_at": "20260509_155427", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_155427_none.json"}
+{"saved_at": "20260509_155722", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_155722_none.json"}
+{"saved_at": "20260509_160347", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_160347_none.json"}
+{"saved_at": "20260509_160517", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_160517_none.json"}
+{"saved_at": "20260509_161253", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_161253_none.json"}
+{"saved_at": "20260509_161311", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_161311_none.json"}
+{"saved_at": "20260509_161314", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "running", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_161314_none.json"}
+{"saved_at": "20260509_161805", "session_id": "6e8ba268-0c04-4202-bd38-b89690824081", "status": "failed", "current_node": "", "snapshot_file": "memory/snapshots/snapshot_20260509_161805_none.json"}

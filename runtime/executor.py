@@ -1,40 +1,61 @@
-# =============================
-# runtime/executor.py
-# =============================
-
-from .node import ExecNode
 class NodeExecutor:
-    """
-    Node 执行器
-    包装 ActionPlanner + Sandbox Executor
-    """
 
-    def __init__(self, action_planner, executor):
-        self.action_planner = action_planner
-        self.executor = executor
+    def __init__(self, sandbox, model=None):
+        self.sandbox = sandbox
+        self.model = model
 
-    def execute(self, node: ExecNode):
-        node.status = "running"
+    def execute(self, node):
+        executor = node.step.get("executor")
+        print(f"[NodeExecutor] execute node {node}")
+        if executor == "shell":
+            return self._execute_shell(node)
 
-        actions = self.action_planner.create_actions(node.step)
+        if executor == "codegen":
+            return self._execute_codegen(node)
+
+        if executor == "test":
+            return self._execute_shell(node)
+
+        if executor == "noop":
+            return {
+                "success": True,
+                "message": "noop",
+            }
+
+        raise Exception(f"unknown executor: {executor}")
+
+    def _execute_shell(self, node):
+        commands = node.step.get("command", [])
+
+        if isinstance(commands, str):
+            commands = [commands]
+
         results = []
 
-        for action in actions:
-            result = self._run_action(action)
-            results.append(result)
+        for command in commands:
+            print(f"[NodeExecutor] shell: {command}")
 
-        node.results = results
-        node.status = "done"
+            res = self.sandbox.apply({
+                "type": "bash",
+                "command": command,
+                "cwd": ".",
+            })
 
-        return results
+            results.append(res.to_dict() if hasattr(res, "to_dict") else res)
 
-    def _run_action(self, action: dict):
-        action_type = action.get("type")
+            if getattr(res, "returncode", 1) != 0:
+                return {
+                    "success": False,
+                    "error": getattr(res, "stderr", "shell command failed"),
+                    "results": results,
+                }
 
-        if action_type == "bash":
-            return self.executor.run(action["command"])
+        return {
+            "success": True,
+            "results": results,
+        }
 
-        elif action_type == "tool":
-            return self.executor.call_tool(action)
-
-        raise ValueError(f"Unknown action type: {action_type}")
+    def _execute_codegen(self, node):
+        raise NotImplementedError(
+            "codegen executor not implemented yet"
+        )

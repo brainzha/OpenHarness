@@ -1,25 +1,57 @@
-# =============================
-# runtime/node.py
-# =============================
-
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Dict, List, Any, Optional
 
 
+class NodeStatus:
+
+    PENDING = "PENDING"
+
+    RUNNING = "RUNNING"
+
+    SUCCESS = "SUCCESS"
+
+    FAILED = "FAILED"
+
+    BLOCKED = "BLOCKED"
+
+    SKIPPED = "SKIPPED"
+
+    COMPLETED = "completed"
+    
 @dataclass
-class ExecNode:
-    """
-    Execution Graph Node
-    """
-
+class ExecutionNode:
     id: str
-    step_index: int
-    step: Dict[str, Any]
-    dependencies: List[str] = field(default_factory=list)
-    status: str = "pending"  # pending/running/done/failed
-    results: List[Any] = field(default_factory=list)
-    retry_count: int = 0
-    max_retries: int = 2
 
-    def can_retry(self) -> bool:
-        return self.retry_count < self.max_retries
+    step_index: int
+    title: str
+
+    step: Dict[str, Any]
+
+    dependencies: List[str] = field(default_factory=list)
+
+    status: str = NodeStatus.PENDING
+
+    result: Optional[Dict[str, Any]] = None
+
+    retries: int = 0
+
+    metadata: Dict[str, Any] = field(default_factory=dict)
+
+    # 是否需要动态展开 subgraph
+    expandable: bool = False
+
+    # 是否已经展开
+    expanded: bool = False
+
+    def mark_running(self):
+        self.status = NodeStatus.RUNNING
+
+    def mark_completed(self, result=None):
+        self.status = NodeStatus.COMPLETED
+        self.result = result
+
+    def mark_failed(self, error=None):
+        self.status = NodeStatus.FAILED
+        self.result = {
+            "error": str(error)
+        }

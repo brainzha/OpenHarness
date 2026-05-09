@@ -1,7 +1,7 @@
 # =============================
 # runtime/healer.py
 # =============================
-from .node import ExecNode
+from .node import ExecutionNode
 
 class GraphHealer:
     """
@@ -9,7 +9,7 @@ class GraphHealer:
     失败自动重试 / 修复
     """
 
-    def try_heal(self, node: ExecNode, error: Exception) -> bool:
+    def try_heal(self, node: ExecutionNode, error: Exception) -> bool:
         print(f"[Healer] Step failed: {node.id} -> {error}")
 
         if node.can_retry():

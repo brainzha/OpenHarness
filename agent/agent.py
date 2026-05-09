@@ -6,12 +6,15 @@ from typing import Any, Callable, Dict, Optional,List
 # 从不同的模块中导入所需的类
 from agent.planner import Planner
 from agent.action_planner import ActionPlanner
-from agent.resume.agent_state import AgentState
+from agent.resume.agent_state import AgentState,AgentStatus
 from harness.policy import PolicyEngine
 from dataclasses import dataclass, asdict
-from agent.resume import ResumeManager, ResumeStrategy, StepResult,InnerResult
+from agent.resume import ResumeManager, ResumeStrategy,InnerResult
+from agent.resume.strategy import decide_resume_strategy
 from agent.resume import FileRegistry
-from agent.resume import StepStatus
+from runtime.compiler.graph_compiler import (
+    GraphCompiler
+)
 
 from runtime.engine import ExecutionEngine
 
@@ -63,101 +66,135 @@ class HarnessAgent:
         self.resume_manager = ResumeManager()
     
         # Policy系统
-        self.policy = PolicyEngine(config or {})
+        self.policy_engine = PolicyEngine(config or {})
         
+        #将full plan编译成graph
+        self.graph_compiler = GraphCompiler()
         # Runtime核心执行引擎（新增）
         self.runtime = ExecutionEngine(
-            sandbox=sandbox,
-            policy=self.policy,
-            resume_manager=self.resume_manager,
+            model=self.model,
+            graph_compiler=None,
+            sandbox=self.sandbox,
+            policy_engine=self.policy_engine
         )
 
     # =====================================================
     # 对外主入口
     # =====================================================
-
-    def run(
-            self,
+    def run(self,
             goal: str,
             resume_mode: ResumeStrategy = ResumeStrategy.AUTO,
         ) -> Dict[str, Any]:
-        """
-        主执行入口
-        Flow：
-        -----------------------------------
-        Goal
-          ↓
-        Planner.create_plan()
-          ↓
-        ResumeManager.decide_resume_strategy()
-          ↓
-        for step:
-            ActionPlanner.create_actions()
-                ↓
-            Runtime.execute(actions)
-                ↓
-            persist state
-        """
-        session_id = str(uuid.uuid4())
-        self.state.session_id = session_id
-        self.state.goal = goal
-        self.state.started_at = time.time()
 
-        print(f"\n========== HarnessAgent Start ==========")
-        print(f"Session ID : {session_id}")
-        print(f"Goal       : {goal}")
-        print("========================================\n")
-        
-        try:
-            # Step 1:
-            # Stable Plan（只生成一次）
-            full_plan = self._prepare_plan(goal)
+        state = self.resume_manager.load()
 
-            # Step 2:
-            # Resume决策
-            start_index = self._prepare_resume(
+        if state is None:
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+            state = AgentState(
                 goal=goal,
-                full_plan=full_plan,
+                session_id=str(uuid.uuid4()),
+                created_at=now,
+                updated_at=now,
+            )
+
+        self.state = state
+        self.resume_manager.state = state
+
+        print("\n========== HarnessAgent Start ==========")
+        print(f"Session ID : {state.session_id}")
+        print(f"Goal       : {state.goal}")
+        print(f"Status     : {state.status.value}")
+        print("========================================\n")
+
+        try:
+            # 1. Resume 决策：只调整 runtime state，不强制 save
+            print("=================_prepare_resume=======================\n")
+            state,decision = self._prepare_resume(
+                goal=goal,
                 resume_mode=resume_mode,
             )
+
+            self.state = state
+            self.resume_manager.state = state
+            print(f"[Agent]decision {decision.mode}")
+            # 2. Stable Plan：已有 full_plan 则复用
             
-            # Step 3:
-            # 主循环（仅编排，不执行）
-            results = self._run_steps(
-                full_plan=full_plan,
-                start_index=start_index,
+            print(f"=================_prepare_plan =======================\n")
+            full_plan = self._prepare_plan(goal = goal,
+                                           decision = decision)
+            # 3. 编译graph
+            print("=================graph_compiler=======================\n")
+            graph = self.graph_compiler.compile(full_plan=full_plan)
+            graph.describe()
+            # 3. Runtime 执行
+            print("=================execute_plan=======================\n")
+            runtime_result = self.runtime.execute_plan(
+                graph=graph
             )
-            
-            self.state.finished_at = time.time()
-            self.state.success = True
+
+            # 4. Finalize
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+            state.success = bool(runtime_result.success)
+            state.finished_at = now
+            state.updated_at = now
+            state.last_output = (
+                runtime_result.to_dict()
+                if hasattr(runtime_result, "to_dict")
+                else runtime_result
+            )
+            state.last_error = getattr(runtime_result, "error", None)
+
+            state.status = (
+                AgentStatus.COMPLETED
+                if runtime_result.success
+                else AgentStatus.FAILED
+            )
+
+            self.resume_manager.save()
 
             return {
-                "success": True,
-                "session_id": session_id,
-                "results": results,
-                "state": self.state.to_dict(),
+                "success": state.success,
+                "session_id": state.session_id,
+                "result": state.last_output,
+                "state": state.to_dict(),
             }
-        except Exception as e:
-            self.state.success = False
-            self.state.error = str(e)
 
-            print(f"\n[HarnessAgent ERROR] {str(e)}\n")
+        except Exception as e:
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+            state.success = False
+            state.status = AgentStatus.FAILED
+            state.last_error = str(e)
+            state.finished_at = now
+            state.updated_at = now
+
+            self.resume_manager.save()
+
+            print(f"\n[HarnessAgent ERROR] {e}\n")
 
             return {
                 "success": False,
-                "session_id": session_id,
+                "session_id": state.session_id,
                 "error": str(e),
-                "state": self.state.to_dict(),
+                "state": state.to_dict(),
             }
-            
     
-    def _prepare_plan(self, goal: str) -> List[Dict]:
-        """
-        Full Plan 只生成一次
-        Resume 时复用
-        """
+    def _prepare_plan(
+            self,
+            goal: str,
+            decision: ResumeStrategy,
+        ) -> Dict:
 
-        if self.state.full_plan:
+        should_replan = (
+            decision.mode == ResumeStrategy.HARD_RESET
+            or decision.mode == ResumeStrategy.PARTIAL_REPLAN
+            or self.state.goal != goal
+            or not self.state.full_plan
+        )
+
+        if not should_replan:
             print("[Planner] Reuse existing full_plan")
             return self.state.full_plan
 
@@ -165,110 +202,98 @@ class HarnessAgent:
 
         full_plan = self.planner.create_plan(goal)
 
+        self.state.goal = goal
         self.state.full_plan = full_plan
+        self.state.plan_frozen = True
+        self.state.plan_version += 1
+        self.state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
 
-        print(f"[Planner] full_plan generated ({len(full_plan)} steps)\n")
+        # replan 时清空旧 runtime
+        self.state.current_node = ""
+        self.state.node_results.clear()
+        self.state.retry_count = 0
+        self.state.last_output = None
+        self.state.last_error = None
+        self.state.success = False
+
+        self.resume_manager.save()
 
         return full_plan
     
+    
     def _prepare_resume(
-        self,
-        goal: str,
-        full_plan: List[Dict],
-        resume_mode: ResumeStrategy,
-    ) -> int:
-        """
-        ResumeManager 决定：
-        - HARD RESET
-        - SOFT RESUME
-        - STEP REPAIR
-        """
+            self,
+            goal: str,
+            resume_mode: ResumeStrategy,
+        ) -> AgentState:
 
-        strategy = self.resume_manager.decide_resume_strategy(
-            goal=goal,
-            full_plan=full_plan,
-            mode=resume_mode,
+        decision = decide_resume_strategy(
+            goal=goal
         )
 
-        print(f"[ResumeManager] strategy = {strategy.mode.name}")
+        print(f"[Agent] resume strategy = {decision.mode.name}")
 
-        if strategy.mode == ResumeMode.HARD_RESET:
-            self.state.current_step = 0
-            return 0
+        state = decision.state or self.state
 
-        if strategy.mode == ResumeMode.SOFT_RESUME:
-            self.state.current_step = strategy.resume_from_step
-            return strategy.resume_from_step
+        if state is None:
+            state = AgentState(goal=goal)
 
-        if strategy.mode == ResumeMode.STEP_REPAIR:
-            self.state.current_step = strategy.resume_from_step
-            return strategy.resume_from_step
+        self.state = state
+        self.resume_manager.state = state
 
-        return 0
+        dirty = False
+
+        if decision.mode == ResumeStrategy.HARD_RESET:
+            if state.current_node:
+                state.current_node = ""
+                dirty = True
+
+            if state.node_results:
+                state.node_results.clear()
+                dirty = True
+
+            if state.retry_count != 0:
+                state.retry_count = 0
+                dirty = True
+
+            if state.last_output is not None:
+                state.last_output = None
+                dirty = True
+
+            if state.last_error is not None:
+                state.last_error = None
+                dirty = True
+
+            if state.status != AgentStatus.IDLE:
+                state.status = AgentStatus.IDLE
+                dirty = True
+
+            if state.success:
+                state.success = False
+                dirty = True
+
+            if state.goal != goal:
+                state.goal = goal
+                state.full_plan = {}
+                state.plan_hash = ""
+                state.plan_frozen = False
+                dirty = True
+
+        elif decision.mode in (
+            ResumeStrategy.FULL_RESUME,
+            ResumeStrategy.PARTIAL_REPLAN,
+        ):
+            if state.status != AgentStatus.RUNNING:
+                state.status = AgentStatus.RUNNING
+                dirty = True
+
+        if dirty:
+            state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+            self.resume_manager.save()
+
+        return state,decision
     
-    def _run_steps(
-        self,
-        full_plan: List[Dict],
-        start_index: int,
-    ) -> List[Dict]:
-        """
-        Agent只负责：
-        Step -> Actions
 
-        Runtime负责：
-        Actions -> ExecutionGraph -> DAG Execute
-        """
-
-        all_results = []
-
-        for idx, step in enumerate(full_plan):
-            if idx < start_index:
-                continue
-
-            print(f"\n========== STEP {idx + 1} ==========")
-            print(f"Step : {step}")
-            print("====================================\n")
-
-            # Step -> Actions
-            actions = self.action_planner.create_actions(step)
-
-            print(f"[ActionPlanner] actions count = {len(actions)}")
-
-            # Runtime 执行（核心）
-            runtime_result = self.runtime.execute(
-                step_index=idx,
-                step=step,
-                actions=actions,
-                agent_state=self.state,
-            )
-
-            # 更新状态
-            self.state.current_step = idx + 1
-
-            step_result = StepResult(
-                step_index=idx,
-                step_name=step.get("title", f"step_{idx}"),
-                status=(
-                    StepStatus.SUCCESS
-                    if runtime_result.success
-                    else StepStatus.FAILED
-                ),
-                result=runtime_result.to_dict(),
-            )
-
-            # 持久化
-            self.resume_manager.save_step_result(step_result)
-
-            all_results.append(step_result.to_dict())
-
-            # fail-fast
-            if not runtime_result.success:
-                raise Exception(
-                    f"Step {idx} failed: {runtime_result.error}"
-                )
-
-        return all_results
-    
     """
     =========================================================
     Plan 解析

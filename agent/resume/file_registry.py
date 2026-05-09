@@ -2,364 +2,500 @@ import os
 import json
 import time
 import hashlib
-from typing import Dict, List, Optional
 
+from typing import Dict, List, Optional, Any
+from datetime import datetime, timezone
 
 class FileRegistry:
     """
-    FileRegistry
+    Production-grade Snapshot Registry
 
     职责：
-    1. 记录每个 step 生成的文件（step -> files）
-    2. 保存文件内容 hash（检测删除 / 修改）
-    3. 启动时校验文件一致性（verify）
-    4. 支持 ResumeManager 自动回滚（rollback）
-    5. 支持 bootstrap（已有项目初始化接管）
-    6. 持久化到 runtime/file_registry.json
-
-    推荐结构：
-
-    {
-      "version": "1.0",
-      "workspace": "./webapp",
-      "steps": {
-        "0": {
-          "files": {
-            "./webapp/src/main.ts": "sha256..."
-          },
-          "meta": {
-            "bootstrap": true,
-            "created_at": "2026-04-29T09:30:00",
-            "source": "workspace_scan"
-          }
-        }
-      }
-    }
+    -----------------------------------
+    1. 管理 step snapshots
+    2. 文件 hash persistence
+    3. workspace integrity verification
+    4. rollback support
+    5. bootstrap existing workspace
     """
+
+    VERSION = "2.0"
+
+    # =====================================================
+    # INIT
+    # =====================================================
 
     def __init__(
         self,
-        registry_path: str = "runtime/file_registry.json",
-        workspace: str = "./webapp"
+        registry_path: str,
+        workspace: str,
     ):
         self.registry_path = registry_path
         self.workspace = workspace
 
-        self.data: Dict = {
-            "version": "1.0",
+        self.data = {
+            "version": self.VERSION,
             "workspace": workspace,
-            "steps": {}
+            "steps": {},
         }
-
+        
         self.load()
 
-    # =========================================================
-    # Public API
-    # =========================================================
+    # =====================================================
+    # STEP APIs
+    # =====================================================
 
-    def is_empty(self) -> bool:
+    def get_all_steps(self) -> List[int]:
         """
-        判断 registry 是否为空（首次接入）
+        返回所有 step（升序）
         """
-        return len(self.data.get("steps", {})) == 0
+
+        return sorted(
+            [
+                int(k)
+                for k in self.data
+                .get("steps", {})
+                .keys()
+            ]
+        )
+
+    def build_workspace_snapshot(
+        self,
+        step: int,
+    ) -> Dict:
+        """
+        构建 cumulative workspace snapshot
+
+        含义：
+        -----------------------------------
+        step=3
+
+        最终返回：
+
+        step0 + step1 + step2 + step3
+        的完整文件视图
+
+        Returns:
+            {
+                "src/App.tsx": {
+                    "hash": "...",
+                    "updated_at": ...
+                }
+            }
+        """
+
+        snapshot = {}
+
+        for s in self.get_all_steps():
+
+            # 只累计到目标 step
+            if s > step:
+                break
+
+            step_data = (
+                self.data
+                .get("steps", {})
+                .get(str(s), {})
+            )
+
+            files = step_data.get(
+                "files",
+                {}
+            )
+
+            # 后面的 step 会覆盖前面的文件
+            snapshot.update(files)
+
+        return snapshot
+    
+    def get_latest_step(self) -> int:
+        """
+        返回最新 step
+        """
+
+        steps = self.get_all_steps()
+
+        if not steps:
+            return 0
+
+        return max(steps)
+
+    def has_step(
+        self,
+        step: int,
+    ) -> bool:
+        return str(step) in self.data.get(
+            "steps",
+            {}
+        )
+
+    # =====================================================
+    # RECORD
+    # =====================================================
 
     def record(
         self,
         step: int,
         files: List[str],
         bootstrap: bool = False,
-        source: str = "step_execution"
-    ) -> None:
+        source: str = "step_execution",
+    ):
         """
-        记录某个 step 的文件快照
-
-        Args:
-            step: step index
-            files: 文件列表
-            bootstrap: 是否为 bootstrap 初始化
-            source: 来源（workspace_scan / step_execution）
+        保存 step snapshot
         """
-        step_key = str(step)
 
-        valid_files = {}
+        snapshot = {}
 
-        for file_path in files:
-            if os.path.exists(file_path):
-                valid_files[file_path] = self._hash(file_path)
+        for path in files:
 
-        self.data["steps"][step_key] = {
-            "files": valid_files,
+            if not os.path.exists(path):
+                continue
+
+            snapshot[path] = {
+                "hash": self._hash(path),
+                "updated_at": time.strftime(
+                    "%Y-%m-%dT%H:%M:%S"
+                ),
+            }
+
+        self.data["steps"][str(step)] = {
+            "files": snapshot,
             "meta": {
                 "bootstrap": bootstrap,
+                "source": source,
                 "created_at": time.strftime(
                     "%Y-%m-%dT%H:%M:%S"
                 ),
-                "source": source
-            }
+            },
         }
 
         self.save()
 
         print(
-            f"[FileRegistry] Recorded step={step}, "
-            f"files={len(valid_files)}, "
-            f"bootstrap={bootstrap}"
+            f"[Registry] recorded "
+            f"step={step}, "
+            f"files={len(snapshot)}"
         )
+
+    # =====================================================
+    # BOOTSTRAP
+    # =====================================================
 
     def bootstrap_from_workspace(
         self,
-        root: Optional[str] = None
-    ) -> None:
+        root: Optional[str] = None,
+    ):
         """
-        初始化已有项目（历史文件接管）
+        接管已有 workspace
+        """
 
-        将整个 workspace 扫描为：
-            step = 0
-            bootstrap = True
-        """
         root = root or self.workspace
 
         files = []
 
         for r, _, fs in os.walk(root):
+
             for f in fs:
-                path = os.path.join(r, f)
-                files.append(path)
+
+                files.append(
+                    os.path.join(r, f)
+                )
 
         self.record(
             step=0,
             files=files,
             bootstrap=True,
-            source="workspace_scan"
+            source="workspace_scan",
         )
 
         print(
-            "[FileRegistry] Bootstrap completed"
+            "[Registry] bootstrap completed"
         )
 
-    def verify(self, step: int) -> bool:
+    # =====================================================
+    # VERIFY
+    # =====================================================
+
+    def verify_step(
+        self,
+        step: int,
+    ) -> Dict[str, Any]:
         """
-        校验某个 step 的文件是否仍然一致
+        校验 step snapshot
 
         Returns:
-            True  -> 文件完整
-            False -> 文件缺失 / hash 不一致
+        {
+            "ok": bool,
+            "missing": [],
+            "modified": [],
+        }
         """
-        step_key = str(step)
 
-        steps = self.data.get("steps", {})
+        result = {
+            "ok": True,
+            "missing": [],
+            "modified": [],
+        }
 
-        if step_key not in steps:
-            print(
-                f"[FileRegistry] Step {step} not found"
-            )
-            return False
+        step_data = self.data.get(
+            "steps",
+            {}
+        ).get(str(step))
 
-        step_data = steps[step_key]
-        expected_files = step_data.get("files", {})
-        meta = step_data.get("meta", {})
+        if not step_data:
 
-        for file_path, old_hash in expected_files.items():
-            if not os.path.exists(file_path):
-                print(
-                    f"[FileRegistry] Missing file: {file_path}"
-                )
-                return False
+            result["ok"] = False
 
-            current_hash = self._hash(file_path)
+            return result
 
-            if current_hash != old_hash:
-                print(
-                    f"[FileRegistry] Hash mismatch: {file_path}"
-                )
-                return False
-
-        if meta.get("bootstrap"):
-            print(
-                f"[FileRegistry] Step {step} "
-                f"is bootstrap baseline"
-            )
-
-        return True
-
-    def verify_all(self) -> Optional[int]:
-        """
-        全量校验
-
-        Returns:
-            None -> 全部正常
-            int  -> 第一个损坏的 step
-        """
-        steps = self.data.get("steps", {})
-
-        sorted_steps = sorted(
-            steps.keys(),
-            key=lambda x: int(x)
+        files = step_data.get(
+            "files",
+            {}
         )
 
-        for step_key in sorted_steps:
-            step = int(step_key)
+        for path, info in files.items():
 
-            if not self.verify(step):
-                print(
-                    f"[FileRegistry] Corruption detected "
-                    f"at step={step}"
+            # ---------------------------------
+            # missing
+            # ---------------------------------
+
+            if not os.path.exists(path):
+
+                result["missing"].append(
+                    path
                 )
-                return step
+
+                result["ok"] = False
+
+                continue
+
+            # ---------------------------------
+            # modified
+            # ---------------------------------
+
+            current_hash = self._hash(path)
+
+            if current_hash != info["hash"]:
+
+                result["modified"].append(
+                    path
+                )
+
+                result["ok"] = False
+
+        return result
+
+    # =====================================================
+    # GLOBAL VERIFY
+    # =====================================================
+
+    def verify_all(
+        self,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        返回第一个损坏 step
+        """
+
+        for step in self.get_all_steps():
+
+            result = self.verify_step(step)
+
+            if not result["ok"]:
+
+                print(
+                    f"[Registry] corruption "
+                    f"detected at step={step}"
+                )
+
+                return {
+                    "step": step,
+                    "result": result,
+                }
 
         print(
-            "[FileRegistry] All steps verified successfully"
+            "[Registry] workspace verified"
         )
+
         return None
 
-    def has_step(self, step: int) -> bool:
+    # =====================================================
+    # VALID STEP
+    # =====================================================
+
+    def get_latest_valid_step(
+        self,
+    ) -> int:
         """
-        判断 step 是否存在
+        获取最新完整 step
         """
-        return str(step) in self.data.get("steps", {})
 
-    def remove_step(self, step: int) -> None:
+        valid = []
+
+        for step in self.get_all_steps():
+
+            result = self.verify_step(step)
+
+            if result["ok"]:
+                valid.append(step)
+
+            else:
+                break
+
+        if not valid:
+            return 0
+
+        return max(valid)
+
+    # =====================================================
+    # CLEAR
+    # =====================================================
+
+    def clear_after_step(
+        self,
+        step: int,
+    ):
         """
-        删除某个 step 的记录
+        删除 step 后的所有 snapshots
         """
-        step_key = str(step)
 
-        if self.has_step(step):
-            del self.data["steps"][step_key]
-            self.save()
+        steps = self.data.get(
+            "steps",
+            {}
+        )
 
-            print(
-                f"[FileRegistry] Removed step={step}"
-            )
+        delete_keys = []
 
-    def clear_after_step(self, step: int) -> None:
-        """
-        清除 step 之后的所有记录
+        for k in steps.keys():
 
-        示例：
-            step=3
-            删除 4,5,6...
-        """
-        steps = self.data.get("steps", {})
-        keys_to_delete = []
+            if int(k) > step:
+                delete_keys.append(k)
 
-        for step_key in steps.keys():
-            if int(step_key) > step:
-                keys_to_delete.append(step_key)
-
-        for key in keys_to_delete:
-            del self.data["steps"][key]
+        for k in delete_keys:
+            del steps[k]
 
         self.save()
 
         print(
-            f"[FileRegistry] Cleared all steps "
+            f"[Registry] cleared "
             f"after step={step}"
         )
 
-    # =========================================================
-    # Persistence
-    # =========================================================
+    # =====================================================
+    # REMOVE
+    # =====================================================
 
-    def save(self) -> None:
+    def remove_step(
+        self,
+        step: int,
+    ):
         """
-        保存到磁盘
+        删除 step
         """
+
+        if self.has_step(step):
+
+            del self.data["steps"][str(step)]
+
+            self.save()
+
+    # =====================================================
+    # EMPTY
+    # =====================================================
+
+    def is_empty(self) -> bool:
+        return (
+            len(
+                self.data.get(
+                    "steps",
+                    {}
+                )
+            )
+            == 0
+        )
+
+    # =====================================================
+    # SAVE / LOAD
+    # =====================================================
+
+    def save(self):
+
         os.makedirs(
-            os.path.dirname(self.registry_path),
-            exist_ok=True
+            os.path.dirname(
+                self.registry_path
+            ),
+            exist_ok=True,
         )
 
         with open(
             self.registry_path,
             "w",
-            encoding="utf-8"
+            encoding="utf-8",
         ) as f:
+
             json.dump(
                 self.data,
                 f,
                 indent=2,
-                ensure_ascii=False
+                ensure_ascii=False,
             )
 
-    def load(self) -> None:
-        """
-        从磁盘加载
-        """
-        if not os.path.exists(self.registry_path):
+    def load(self):
+
+        if not os.path.exists(
+            self.registry_path
+        ):
             return
 
         try:
+
             with open(
                 self.registry_path,
                 "r",
-                encoding="utf-8"
+                encoding="utf-8",
             ) as f:
+
                 self.data = json.load(f)
 
         except Exception as e:
+
             print(
-                f"[FileRegistry] Load failed: {str(e)}"
+                f"[Registry] load failed: {e}"
             )
 
-    # =========================================================
-    # Internal
-    # =========================================================
+    # =====================================================
+    # INTERNAL
+    # =====================================================
 
-    def _hash(self, file_path: str) -> str:
+    def _hash(
+        self,
+        path: str,
+    ) -> str:
         """
-        计算文件 sha256 hash
+        sha256
         """
+
         sha = hashlib.sha256()
 
-        with open(file_path, "rb") as f:
+        with open(path, "rb") as f:
+
             while True:
+
                 chunk = f.read(8192)
+
                 if not chunk:
                     break
+
                 sha.update(chunk)
 
         return sha.hexdigest()
     
-    def get_latest_valid_step(self) -> int:
+    def _now_iso(self) -> str:
         """
-        返回最新一个“完整且未损坏”的 step
+        UTC ISO8601 timestamp
         """
-
-        steps = self.data.get("steps", {})
-
-        if not steps:
-            return 0
-
-        valid_steps = []
-
-        for step_key in sorted(steps.keys(), key=lambda x: int(x)):
-            step = int(step_key)
-
-            # step 必须完整可验证
-            ok, _ = self.verify(step)
-
-            if ok:
-                valid_steps.append(step)
-            else:
-                break  # ❗ 一旦坏掉，后面都不可信
-
-        if not valid_steps:
-            return 0
-
-        return max(valid_steps)
-    
-    def get_corrupted_step(self) -> Optional[int]:
-        """
-        返回第一个损坏的 step
-        """
-
-        steps = self.data.get("steps", {})
-
-        for step_key in sorted(steps.keys(), key=lambda x: int(x)):
-            step = int(step_key)
-
-            if not self.verify(step):
-                return step
-
-        return None
+        return (
+            datetime.now(timezone.utc)
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )

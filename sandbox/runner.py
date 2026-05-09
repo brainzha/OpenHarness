@@ -1,130 +1,127 @@
-import subprocess
 import os
-from agent.resume.agent_state import  InnerResult
+import subprocess
+from typing import Optional
+
+from agent.resume.agent_state import InnerResult
+
 
 class SandboxRunner:
     """
-    Sandbox 执行器（优化版）
+    Sandbox 命令执行器
 
     职责：
-    1. 执行 bash 命令
-    2. 支持动态 cwd
-    3. 支持不同命令超时控制
-    4. 对 npm install 等命令做提速优化
-    5. 返回统一结构：stdout / stderr / returncode
+    - 执行 shell command
+    - 支持 cwd
+    - 支持 timeout
+    - 对 npm / pip 等耗时命令做非交互优化
+    - 返回 InnerResult
     """
-
-    # --------------------------------------------------
-    # 不同命令类型的超时配置（秒）
-    # --------------------------------------------------
 
     TIMEOUT_MAP = {
         "npm install": 300,
+        "npm create": 300,
+        "npm init": 300,
+        "npx": 300,
         "pip install": 300,
         "npm run build": 180,
+        "npm test": 180,
         "pytest": 180,
-        "default": 60,
+        "default": 180,
     }
 
-    def __init__(self, cwd=None, timeout=60):
-        """
-        Args:
-            cwd: 默认执行目录
-            timeout: 默认超时时间
-        """
-
-        self.cwd = cwd or os.getcwd()
+    def __init__(
+        self,
+        cwd: Optional[str] = None,
+        timeout: int = 180,
+    ):
+        self.default_cwd = cwd or os.getcwd()
         self.default_timeout = timeout
 
-    # ==================================================
-    # 主入口
-    # ==================================================
+    def execute(
+        self,
+        command: str,
+        cwd: Optional[str] = None,
+    ) -> InnerResult:
 
-    def execute(self, command, cwd):
-        self.cwd = cwd
-        print(f"[SandboxRunner] command: {command}")
+        if not isinstance(command, str) or not command.strip():
+            return self._result(
+                stderr="Command must be non-empty string",
+                returncode=1,
+            )
+
+        run_cwd = cwd or self.default_cwd
         timeout = self._get_timeout(command)
-
-        # -----------------------------------
-        # Step 1：命令优化（保留 cd）
-        # -----------------------------------
-
         optimized_command = self._optimize_command(command)
 
-        print(f"[SandboxRunner] original: {command}")
+        print(f"[SandboxRunner] original : {command}")
         print(f"[SandboxRunner] optimized: {optimized_command}")
-        print(f"[SandboxRunner] cwd: {self.cwd}")
-        print(f"[SandboxRunner] timeout: {timeout}s")
+        print(f"[SandboxRunner] cwd      : {run_cwd}")
+        print(f"[SandboxRunner] timeout  : {timeout}s")
 
-        # -----------------------------------
-        # Step 2：执行命令
-        # -----------------------------------
+        env = self._build_env()
 
         try:
-            result = subprocess.run(
+            completed = subprocess.run(
                 optimized_command,
                 shell=True,
+                cwd=run_cwd,
                 timeout=timeout,
                 capture_output=True,
                 text=True,
-                cwd=self.cwd,
+                env=env,
             )
-            response = self._error_result(stdout = result.stdout.strip(), 
-                                    stderr = result.stderr.strip(),
-                                    returncode = result.returncode)
 
-            print(f"[SandboxRunner] result: {result}")
+            return self._result(
+                stdout=(completed.stdout or "").strip(),
+                stderr=(completed.stderr or "").strip(),
+                returncode=completed.returncode,
+            )
 
-            return response
+        except subprocess.TimeoutExpired as exc:
+            return self._result(
+                stdout=(exc.stdout or "").strip()
+                if isinstance(exc.stdout, str)
+                else "",
+                stderr=f"Command timeout after {timeout}s: {optimized_command}",
+                returncode=124,
+            )
 
-        except subprocess.TimeoutExpired:
-            return  self._error_result(stdout = "", 
-                                    stderr = f"Command timeout after {timeout}s",
-                                    returncode = 1)
-        except Exception as e:
-            return  self._error_result(stdout = "", 
-                                    stderr = str(e),
-                                    returncode = 1)
-        
-    # ==================================================
-    # Timeout 控制
-    # ==================================================
+        except Exception as exc:
+            return self._result(
+                stderr=str(exc),
+                returncode=1,
+            )
 
     def _get_timeout(self, command: str) -> int:
-        """
-        根据 command 自动匹配 timeout
-        """
+        lower = command.lower()
 
         for key, timeout in self.TIMEOUT_MAP.items():
-            if key != "default" and key in command:
+            if key != "default" and key in lower:
                 return timeout
 
         return self.TIMEOUT_MAP.get(
             "default",
-            self.default_timeout
+            self.default_timeout,
         )
-
-    # ==================================================
-    # 命令优化（关键修复）
-    # ==================================================
 
     def _optimize_command(self, command: str) -> str:
         """
-        对耗时命令做提速优化
-
-        关键：
-        保留：
-
-            cd webapp && npm install
-
-        而不是错误变成：
-
-            npm install
-
-        否则 package.json 找不到
+        保留 cd xxx && 结构，只增强 npm 命令本体。
         """
 
-        # 只替换 npm install 本体
+        command = command.strip()
+
+        # npm create / npm init 容易卡交互，强制 yes + CI
+        if (
+            "npm create vite" in command
+            or "npm init vite" in command
+        ):
+            if "--yes" not in command and "-y" not in command:
+                command = f"{command} --yes"
+
+            command = self._prefix_env(command)
+
+        # npm install 提速
         if "npm install" in command:
             command = command.replace(
                 "npm install",
@@ -135,18 +132,66 @@ class SandboxRunner:
                     "--no-fund "
                     "--progress=false"
                 ),
-                1
+                1,
             )
+
+            command = self._prefix_env(command)
 
         return command
 
-    # ==================================================
-    # 错误返回统一格式
-    # ==================================================
+    def _prefix_env(self, command: str) -> str:
+        """
+        给命令加非交互环境变量。
+        注意：如果命令以 cd xxx && 开头，要加在真实命令前。
+        """
 
-    def _error_result(self, stdout = "", stderr = "",returncode = 1):
-        
-        return InnerResult(stdout,
-                    stderr,
-                    returncode
-                )
+        prefix = (
+            "CI=true "
+            "npm_config_yes=true "
+            "npm_config_fund=false "
+            "npm_config_audit=false "
+        )
+
+        if command.startswith("CI=true"):
+            return command
+
+        if "&&" in command:
+            left, right = command.split("&&", 1)
+            return f"{left.strip()} && {prefix}{right.strip()}"
+
+        return f"{prefix}{command}"
+
+    def _build_env(self) -> dict:
+        env = os.environ.copy()
+
+        env["CI"] = "true"
+        env["npm_config_yes"] = "true"
+        env["npm_config_fund"] = "false"
+        env["npm_config_audit"] = "false"
+        env["npm_config_progress"] = "false"
+
+        return env
+
+    def _error_result(
+        self,
+        stdout: str = "",
+        stderr: str = "",
+        returncode: int = 1,
+    ) -> InnerResult:
+        return self._result(
+            stdout=stdout,
+            stderr=stderr,
+            returncode=returncode,
+        )
+
+    def _result(
+        self,
+        stdout: str = "",
+        stderr: str = "",
+        returncode: int = 1,
+    ) -> InnerResult:
+        return InnerResult(
+            stdout=stdout,
+            stderr=stderr,
+            returncode=returncode,
+        )
