@@ -165,7 +165,9 @@ class AgentState:
     plan_hash: str = ""
 
     plan_frozen: bool = False
-
+    # node status
+    node_runtime: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    
     # =====================================================
     # GRAPH RUNTIME
     # =====================================================
@@ -239,7 +241,7 @@ class AgentState:
 
             "plan_frozen":
                 self.plan_frozen,
-
+            "node_runtime": self.node_runtime,
             # ---------------------------------------------
             # GRAPH
             # ---------------------------------------------
@@ -361,6 +363,11 @@ class AgentState:
             plan_frozen=data.get(
                 "plan_frozen",
                 False,
+            ),
+            
+            node_runtime = data.get(
+                "node_runtime",
+                {},
             ),
 
             # ---------------------------------------------

@@ -308,6 +308,220 @@ class ResumeManager:
         # auto save
         if self.auto_checkpoint:
             self.save()
+            
+        # =====================================================
+    # NODE RUNTIME / FILE-LEVEL RESUME
+    # =====================================================
+
+    def get_node_runtime(
+        self,
+        node_id: str,
+    ) -> Dict[str, Any]:
+        """
+        获取 node 运行态。
+
+        用于 codegen 文件级断点：
+        - completed_files: 已成功写入的文件
+        - current_batch: 当前正在生成的 batch
+        - failed_files: 失败文件
+        - last_error: 最近错误
+        """
+
+        if self.state is None:
+            return {}
+
+        if not hasattr(self.state, "node_runtime"):
+            print(f"[ResumeManager] not node_runtime")
+            self.state.node_runtime = {}
+        print(f"[ResumeManager] { self.state}")
+        if node_id not in self.state.node_runtime:
+            self.state.node_runtime[node_id] = {
+                "status": "pending",
+                "executor": "",
+                "completed_files": [],
+                "failed_files": [],
+                "current_batch": [],
+                "last_error": "",
+                "updated_at": self._now(),
+            }
+
+        return self.state.node_runtime[node_id]
+
+    def mark_node_running(
+        self,
+        node_id: str,
+        executor: str = "",
+    ):
+        if self.state is None:
+            return
+
+        runtime = self.get_node_runtime(node_id)
+
+        runtime["status"] = "running"
+        runtime["executor"] = executor
+        runtime["last_error"] = ""
+        runtime["updated_at"] = self._now()
+
+        self.state.current_node = node_id
+        self.state.status = AgentStatus.RUNNING
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def mark_batch_started(
+        self,
+        node_id: str,
+        batch_outputs: list,
+    ):
+        if self.state is None:
+            return
+
+        runtime = self.get_node_runtime(node_id)
+
+        runtime["status"] = "running"
+        runtime["current_batch"] = [
+            self._normalize_file_path(p)
+            for p in batch_outputs
+        ]
+        runtime["last_error"] = ""
+        runtime["updated_at"] = self._now()
+
+        self.state.current_node = node_id
+        self.state.status = AgentStatus.RUNNING
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def mark_files_completed(
+        self,
+        node_id: str,
+        files: list,
+    ):
+        """
+        某个 batch 文件成功写入后立即调用。
+
+        这是避免重复生成已成功文件的关键。
+        """
+
+        if self.state is None:
+            return
+
+        runtime = self.get_node_runtime(node_id)
+
+        completed_files = runtime.setdefault(
+            "completed_files",
+            [],
+        )
+        print(f"[ResumeManager] completed_files {files}")
+        for file_path in files:
+            normalized = self._normalize_file_path(file_path)
+
+            if normalized not in completed_files:
+                completed_files.append(normalized)
+
+        runtime["current_batch"] = []
+        runtime["last_error"] = ""
+        runtime["updated_at"] = self._now()
+     
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def mark_node_codegen_failed(
+        self,
+        node_id: str,
+        error: str,
+        failed_files: Optional[list] = None,
+    ):
+        if self.state is None:
+            return
+
+        runtime = self.get_node_runtime(node_id)
+
+        runtime["status"] = "failed"
+        runtime["last_error"] = error
+        runtime["failed_files"] = [
+            self._normalize_file_path(p)
+            for p in (failed_files or [])
+        ]
+        runtime["updated_at"] = self._now()
+
+        self.state.current_node = node_id
+        self.state.status = AgentStatus.REPAIR
+        self.state.last_error = error
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def mark_node_codegen_completed(
+        self,
+        node_id: str,
+    ):
+        if self.state is None:
+            return
+
+        runtime = self.get_node_runtime(node_id)
+
+        runtime["status"] = "success"
+        runtime["current_batch"] = []
+        runtime["failed_files"] = []
+        runtime["last_error"] = ""
+        runtime["updated_at"] = self._now()
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def get_completed_files(
+        self,
+        node_id: str,
+    ) -> list:
+        runtime = self.get_node_runtime(node_id)
+        
+        return runtime.get(
+            "completed_files",
+            [],
+        )
+
+    def clear_node_runtime(
+        self,
+        node_id: str,
+    ):
+        if self.state is None:
+            return
+
+        if not hasattr(self.state, "node_runtime"):
+            return
+
+        if node_id in self.state.node_runtime:
+            del self.state.node_runtime[node_id]
+
+        if self.auto_checkpoint:
+            self.save()
+
+    def _normalize_file_path(
+        self,
+        path: str,
+    ) -> str:
+        if not path:
+            return ""
+
+        normalized = (
+            path.replace("\\", "/")
+            .strip()
+        )
+
+        if normalized.startswith("./"):
+            normalized = normalized[2:]
+
+        if normalized.startswith("webapp/"):
+            normalized = normalized[len("webapp/"):]
+
+        return normalized
+
+    def _now(self) -> str:
+        return time.strftime(
+            "%Y-%m-%dT%H:%M:%S"
+        )
 
     # =====================================================
     # COMPLETE

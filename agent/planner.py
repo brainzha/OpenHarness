@@ -18,18 +18,20 @@ class Planner:
         "noop",
     }
 
-    def __init__(self, model):
+    def __init__(self, model,config):
         self.model = model
+        self.config = config
 
     def create_plan(self, goal: str):
 
-        prompt = self._build_plan_prompt(goal)
-
+        system_prompt  = self.build_planner_system_prompt()
+        user_message = self.build_planner_user_message(goal)
         print(f"[Planner] planning goal:\n{goal}")
 
-        llm_output = self.model.execute_task(
-            task_description=prompt,
-            context="",
+        llm_output = self.model.generate(
+            system_prompt=system_prompt,
+            user_message=user_message,
+            stream=True,
         )
 
         print(f"[Planner] raw output:\n{llm_output}")
@@ -45,111 +47,101 @@ class Planner:
         except Exception as e:
             raise Exception(f"Planner create_plan failed: {e}")
 
-    def _build_plan_prompt(self, goal: str):
-
+    def build_planner_system_prompt(self) -> str:
         return f"""
-You are a production-grade software architect.
+    {self.config.get("agents","")}
 
-Convert the user goal into a DAG-based execution plan.
+    ==================================================
+    # Planner Role
+    ==================================================
 
-Return STRICT JSON only.
+    你是 OpenHarness Runtime 的 Planner。
 
-Root object format:
+    你的职责是：
 
-{{
-  "version": 1,
-  "data": []
-}}
+    - 将用户目标拆解为 DAG 执行计划
+    - 只负责规划，不负责写代码
+    - 不生成具体文件内容
+    - 不生成解释
+    - 不生成 Markdown
+    - 输出严格 JSON
 
-Every step MUST contain:
+    计划必须满足：
 
-- id
-- name
-- description
-- type
-- executor
-- command
-- depends_on
-- outputs
+    - 节点清晰
+    - 依赖合法
+    - 可恢复
+    - 可重试
+    - 可并行
+    - 非交互式
+    """
+    
+    
+    def build_planner_user_message(self, goal: str) -> str:
+        return f"""
+    ==================================================
+    # 用户目标
+    ==================================================
 
-Field semantics:
+    {goal}
 
-- type describes business semantics.
-  Examples:
-  - project_init
-  - code_generation
-  - styling
-  - state_management
-  - testing
-  - build
-  - validation
+    ==================================================
+    # 输出格式
+    ==================================================
 
-- executor describes how the runtime executes the step.
-  Must be one of:
-  - shell
-  - codegen
-  - test
-  - noop
+    请返回严格 JSON：
 
-Rules:
-
-1. If executor is shell, command MUST be a list of shell commands.
-2. If executor is codegen, 
--command should be omitted or [].
-- outputs defines the files that must be generated.
-- description explains the implementation goal.
-3. If executor is test, command MUST be a list of test/build commands.
-4. If executor is noop, command MUST be [].
-5. depends_on must form a valid DAG.
-6. Independent steps should NOT depend on each other.
-7. All file paths in outputs MUST be under ./webapp.
-8. outputs are expected artifacts after execution.
-9. Do NOT generate explanations.
-10. JSON must be parseable by json.loads().
-
-Example:
-
-{{
-  "version": 1,
-  "data": [
     {{
-      "id": "init_project",
-      "name": "Initialize Project",
-      "description": "Scaffold Vite React TypeScript project and install dependencies",
-      "type": "project_init",
-      "executor": "shell",
-      "command": [
-        "npm create vite@latest webapp -- --template react-ts",
-        "cd webapp && npm install"
-      ],
-      "depends_on": [],
-      "outputs": [
-        "./webapp/package.json"
-      ]
-    }},
-    {{
-      "id": "setup_styles",
-      "name": "Setup Global Styles",
-      "description": "Create global CSS theme variables",
-      "type": "styling",
-      "executor": "codegen",
-      "command": [
-        
-      ],
-      "depends_on": [
-        "init_project"
-      ],
-      "outputs": [
-        "./webapp/src/styles/global.css"
-      ]
+    "version": 1,
+    "data": [
+        {{
+        "id": "project_structure",
+        "name": "生成项目结构",
+        "description": "当前节点的目标描述",
+        "type": "project_structure",
+        "executor": "codegen",
+        "command": [],
+        "depends_on": [],
+        "outputs": [
+            "./webapp/package.json"
+        ]
+        }}
+    ]
     }}
-  ]
-}}
 
-USER GOAL
+    ==================================================
+    # 字段要求
+    ==================================================
 
-{goal}
-"""
+    每个节点必须包含：
+
+    - id
+    - name
+    - description
+    - type
+    - executor
+    - command
+    - depends_on
+    - outputs
+
+    executor 只能是：
+
+    - shell
+    - codegen
+    - test
+    - noop
+
+    要求：
+
+    - codegen 节点 command 必须为 []
+    - shell/test 节点 command 必须为 list
+    - outputs 必须位于 ./webapp 下
+    - depends_on 必须形成合法 DAG
+    - 禁止 npm create vite
+    - 禁止 npx create-vite
+    - 禁止 create-react-app
+    - 禁止交互式命令
+    """
 
     def _validate_plan(
         self,

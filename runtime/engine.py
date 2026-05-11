@@ -14,8 +14,9 @@ class ExecutionEngine:
     def __init__(
         self,
         sandbox,
-        model,
+        execute_agent,
         graph_compiler,
+        resume_manager=None,
         policy_engine=None,
     ):
 
@@ -25,7 +26,8 @@ class ExecutionEngine:
 
         self.executor = NodeExecutor(
             sandbox=sandbox,
-            model=model,
+            resume_manager=resume_manager,
+            execute_agent=execute_agent,
         )
 
         self.policy_engine = (

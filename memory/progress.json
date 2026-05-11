@@ -1,6 +1,6 @@
 {
   "schema_version": "2.0",
-  "saved_at": "20260509_161805",
+  "saved_at": "20260511_162935",
   "state": {
     "goal": "构建一个现代 Web 应用，技术栈：React 18 + TypeScript + Vite：\n\n功能需求：\n1. 用户认证（前端 mock：本地存储 token）\n2. CRUD：创建、查看、编辑、删除\n3. 按状态过滤（全部 / 未完成 / 已完成）\n4. 深色 / 浅色模式切换\n5. 拖拽排序（使用 HTML5 DnD API）\n6. 本地持久化（localStorage）\n\nUI 风格：\n- 极简设计，黑白主色调\n- 流畅的 CSS 过渡动画\n- 响应式布局（支持移动端）\n- 无障碍（ARIA 标签）\n\n代码规范：\n- TypeScript strict 模式\n- CSS Modules\n- 函数式组件 + Hooks\n- 每个组件配套测试文件\n",
     "status": "failed",
@@ -10,172 +10,199 @@
       "data": [
         {
           "id": "init_project",
-          "name": "Initialize Project",
-          "description": "Scaffold Vite React TypeScript project and install dependencies",
-          "type": "project_init",
-          "executor": "shell",
-          "command": [
-            "npm create vite@latest webapp -- --template react-ts",
-            "cd webapp && npm install"
-          ],
+          "name": "初始化项目配置",
+          "description": "生成 package.json, vite.config.ts, tsconfig.json, index.html, vitest.config.ts 及基础脚本",
+          "type": "project_structure",
+          "executor": "codegen",
+          "command": [],
           "depends_on": [],
           "outputs": [
             "./webapp/package.json",
+            "./webapp/vite.config.ts",
             "./webapp/tsconfig.json",
-            "./webapp/vite.config.ts"
+            "./webapp/index.html",
+            "./webapp/vitest.config.ts"
           ]
         },
         {
-          "id": "define_types_and_utils",
-          "name": "Define Types and Storage Utils",
-          "description": "Create TypeScript interfaces for tasks and auth, plus localStorage helper functions",
-          "type": "state_management",
-          "executor": "codegen",
-          "command": [],
+          "id": "install_deps",
+          "name": "安装项目依赖",
+          "description": "执行非交互式 npm install 安装 React, Vite, TypeScript, Vitest 及测试库",
+          "type": "dependency_install",
+          "executor": "shell",
+          "command": [
+            "npm",
+            "install",
+            "--prefix",
+            "./webapp",
+            "--no-audit",
+            "--no-fund"
+          ],
           "depends_on": [
             "init_project"
           ],
           "outputs": [
-            "./webapp/src/types/index.ts",
-            "./webapp/src/utils/storage.ts"
+            "./webapp/package-lock.json"
           ]
         },
         {
-          "id": "setup_theme_and_styles",
-          "name": "Setup Theme and Global Styles",
-          "description": "Implement CSS variables for dark/light mode, global reset, and responsive base styles",
-          "type": "styling",
-          "executor": "codegen",
-          "command": [],
-          "depends_on": [
-            "init_project"
-          ],
-          "outputs": [
-            "./webapp/src/styles/global.css",
-            "./webapp/src/styles/theme.module.css"
-          ]
-        },
-        {
-          "id": "implement_auth_context",
-          "name": "Implement Mock Authentication",
-          "description": "Create AuthContext with localStorage token mock, login/logout logic, and protected route wrapper",
-          "type": "state_management",
-          "executor": "codegen",
-          "command": [],
-          "depends_on": [
-            "define_types_and_utils"
-          ],
-          "outputs": [
-            "./webapp/src/context/AuthContext.tsx",
-            "./webapp/src/components/LoginForm.tsx",
-            "./webapp/src/components/LoginForm.module.css"
-          ]
-        },
-        {
-          "id": "implement_task_hooks",
-          "name": "Implement Task State Management",
-          "description": "Develop useTasks hook handling CRUD operations, status filtering, HTML5 DnD state, and localStorage persistence",
-          "type": "state_management",
-          "executor": "codegen",
-          "command": [],
-          "depends_on": [
-            "define_types_and_utils"
-          ],
-          "outputs": [
-            "./webapp/src/hooks/useTasks.ts"
-          ]
-        },
-        {
-          "id": "generate_ui_components",
-          "name": "Generate Core UI Components",
-          "description": "Build TaskForm, TaskItem (with DnD handlers), TaskList, FilterBar, and ThemeToggle with CSS Modules and ARIA attributes",
+          "id": "gen_types_utils",
+          "name": "生成类型定义与工具函数",
+          "description": "生成 Item/User 接口、localStorage 封装、Mock 认证逻辑与 Harness-Agent- 前缀 Key 管理",
           "type": "code_generation",
           "executor": "codegen",
           "command": [],
           "depends_on": [
-            "setup_theme_and_styles",
-            "implement_task_hooks"
+            "init_project"
           ],
           "outputs": [
-            "./webapp/src/components/TaskForm.tsx",
-            "./webapp/src/components/TaskForm.module.css",
-            "./webapp/src/components/TaskItem.tsx",
-            "./webapp/src/components/TaskItem.module.css",
-            "./webapp/src/components/TaskList.tsx",
-            "./webapp/src/components/TaskList.module.css",
+            "./webapp/src/types.ts",
+            "./webapp/src/utils/storage.ts",
+            "./webapp/src/utils/auth.ts"
+          ]
+        },
+        {
+          "id": "gen_contexts",
+          "name": "生成全局状态 Context",
+          "description": "生成 ThemeContext, AuthContext, ItemContext 管理主题切换、认证状态与 CRUD 数据流",
+          "type": "code_generation",
+          "executor": "codegen",
+          "command": [],
+          "depends_on": [
+            "init_project"
+          ],
+          "outputs": [
+            "./webapp/src/contexts/ThemeContext.tsx",
+            "./webapp/src/contexts/AuthContext.tsx",
+            "./webapp/src/contexts/ItemContext.tsx"
+          ]
+        },
+        {
+          "id": "gen_components_auth",
+          "name": "生成认证组件及测试",
+          "description": "生成 Login 登录页、AuthGuard 路由守卫及对应 Vitest 单元测试",
+          "type": "code_generation",
+          "executor": "codegen",
+          "command": [],
+          "depends_on": [
+            "init_project"
+          ],
+          "outputs": [
+            "./webapp/src/components/Login.tsx",
+            "./webapp/src/components/Login.module.css",
+            "./webapp/src/components/AuthGuard.tsx",
+            "./webapp/src/components/Login.test.tsx",
+            "./webapp/src/components/AuthGuard.test.tsx"
+          ]
+        },
+        {
+          "id": "gen_components_ui",
+          "name": "生成 UI 布局组件及测试",
+          "description": "生成 Header, ThemeToggle, FilterBar 及对应单元测试，支持 ARIA 与响应式",
+          "type": "code_generation",
+          "executor": "codegen",
+          "command": [],
+          "depends_on": [
+            "init_project"
+          ],
+          "outputs": [
+            "./webapp/src/components/Header.tsx",
+            "./webapp/src/components/Header.module.css",
+            "./webapp/src/components/ThemeToggle.tsx",
+            "./webapp/src/components/ThemeToggle.module.css",
             "./webapp/src/components/FilterBar.tsx",
             "./webapp/src/components/FilterBar.module.css",
-            "./webapp/src/components/ThemeToggle.tsx",
-            "./webapp/src/components/ThemeToggle.module.css"
+            "./webapp/src/components/Header.test.tsx",
+            "./webapp/src/components/ThemeToggle.test.tsx",
+            "./webapp/src/components/FilterBar.test.tsx"
           ]
         },
         {
-          "id": "assemble_application",
-          "name": "Assemble Application",
-          "description": "Wire up providers, routes, and layout in App.tsx, integrating auth, theme, and task components",
+          "id": "gen_components_crud",
+          "name": "生成 CRUD 与拖拽组件及测试",
+          "description": "生成 ItemForm, ItemCard, ItemList(含 HTML5 DnD API) 及对应单元测试",
           "type": "code_generation",
           "executor": "codegen",
           "command": [],
           "depends_on": [
-            "implement_auth_context",
-            "generate_ui_components"
+            "init_project"
           ],
           "outputs": [
-            "./webapp/src/App.tsx",
-            "./webapp/src/App.module.css",
-            "./webapp/src/main.tsx"
+            "./webapp/src/components/ItemForm.tsx",
+            "./webapp/src/components/ItemForm.module.css",
+            "./webapp/src/components/ItemCard.tsx",
+            "./webapp/src/components/ItemCard.module.css",
+            "./webapp/src/components/ItemList.tsx",
+            "./webapp/src/components/ItemList.module.css",
+            "./webapp/src/components/ItemForm.test.tsx",
+            "./webapp/src/components/ItemCard.test.tsx",
+            "./webapp/src/components/ItemList.test.tsx"
           ]
         },
         {
-          "id": "generate_test_files",
-          "name": "Generate Unit Tests",
-          "description": "Create comprehensive test files for all components and hooks using React Testing Library",
-          "type": "testing",
+          "id": "gen_app_entry",
+          "name": "生成应用入口与全局样式",
+          "description": "生成 main.tsx, App.tsx, index.css, App.module.css 组装路由与全局黑白极简样式",
+          "type": "code_generation",
           "executor": "codegen",
           "command": [],
           "depends_on": [
-            "assemble_application"
+            "init_project"
           ],
           "outputs": [
-            "./webapp/src/components/LoginForm.test.tsx",
-            "./webapp/src/components/TaskForm.test.tsx",
-            "./webapp/src/components/TaskItem.test.tsx",
-            "./webapp/src/components/TaskList.test.tsx",
-            "./webapp/src/hooks/useTasks.test.ts"
+            "./webapp/src/main.tsx",
+            "./webapp/src/App.tsx",
+            "./webapp/src/App.module.css",
+            "./webapp/src/index.css"
           ]
         },
         {
           "id": "run_tests",
-          "name": "Execute Unit Tests",
-          "description": "Run Vitest test suite to verify component rendering, state updates, and hook logic",
-          "type": "testing",
+          "name": "执行单元测试",
+          "description": "运行 Vitest 执行所有组件、Context 与工具函数测试，验证核心逻辑",
+          "type": "test",
           "executor": "test",
           "command": [
-            "cd webapp && npx vitest run"
+            "npm",
+            "run",
+            "test",
+            "--prefix",
+            "./webapp",
+            "--",
+            "--run"
           ],
           "depends_on": [
-            "generate_test_files"
+            "install_deps",
+            "gen_types_utils",
+            "gen_contexts",
+            "gen_components_auth",
+            "gen_components_ui",
+            "gen_components_crud",
+            "gen_app_entry"
           ],
           "outputs": [
-            "./webapp/coverage/lcov.info"
+            "./webapp/coverage"
           ]
         },
         {
-          "id": "build_and_validate",
-          "name": "Build and Validate Production Bundle",
-          "description": "Compile TypeScript, run Vite build, and verify output artifacts",
+          "id": "run_build",
+          "name": "执行生产构建",
+          "description": "运行 Vite 构建生产环境静态资源，验证类型安全与打包完整性",
           "type": "build",
-          "executor": "shell",
+          "executor": "test",
           "command": [
-            "cd webapp && npm run build"
+            "npm",
+            "run",
+            "build",
+            "--prefix",
+            "./webapp"
           ],
           "depends_on": [
-            "run_tests"
+            "install_deps",
+            "gen_app_entry"
           ],
           "outputs": [
-            "./webapp/dist/index.html",
-            "./webapp/dist/assets/index.js",
-            "./webapp/dist/assets/index.css"
+            "./webapp/dist"
           ]
         }
       ]
@@ -183,17 +210,35 @@
     "plan_version": 1,
     "plan_hash": "",
     "plan_frozen": true,
-    "current_node": "",
+    "node_runtime": {
+      "init_project": {
+        "status": "running",
+        "executor": "codegen",
+        "completed_files": [
+          "package.json",
+          "vite.config.ts",
+          "tsconfig.json",
+          "index.html"
+        ],
+        "failed_files": [],
+        "current_batch": [
+          "vitest.config.ts"
+        ],
+        "last_error": "",
+        "updated_at": "2026-05-11T16:27:04"
+      }
+    },
+    "current_node": "init_project",
     "node_results": {},
     "retry_count": 0,
     "max_retries": 3,
     "context_summary": "",
     "last_output": null,
-    "last_error": "node execution failed\nnode=init_project\nerror=Command timeout after 300s: CI=true npm_config_yes=true npm_config_fund=false npm_config_audit=false npm create vite@latest webapp -- --template react-ts --yes",
-    "session_id": "6e8ba268-0c04-4202-bd38-b89690824081",
-    "created_at": "2026-05-09T14:45:02",
-    "updated_at": "20260509_161805",
-    "finished_at": "2026-05-09T16:18:05"
+    "last_error": "node execution failed\nnode=install_deps\nerror=",
+    "session_id": "a873b827-ecf2-459f-91cf-6173a1993925",
+    "created_at": "2026-05-11T09:30:14",
+    "updated_at": "20260511_162935",
+    "finished_at": "2026-05-11T16:29:35"
   },
   "memory_snapshot": {},
   "metadata": {}

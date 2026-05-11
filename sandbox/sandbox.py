@@ -1,130 +1,136 @@
 from sandbox.executor import ActionExecutor
 import os
-from agent.resume.agent_state import  InnerResult
+from agent.resume.agent_state import InnerResult
+
+
 class Sandbox:
     """
-    对外统一入口
+    Sandbox 对外统一入口
+
+    支持：
+    1. 只执行命令
+    2. 只写文件
+    3. 先写文件，再执行命令
+    4. precondition 跳过
     """
 
-    def __init__(self, use_docker=False):
+    def __init__(self, use_docker=False, workspace_path="./webapp"):
         self.executor = ActionExecutor(use_docker)
-        self.workspace_path = "./webapp"
+        self.workspace_path = workspace_path
 
-    def apply(self, action: dict)->InnerResult:
-        """
-        执行单个 Action
-
-        支持格式：
-
-        {
-            "type": "bash",
-            "command": "npm create vite@latest webapp -- --template react-ts --yes",
-            "cwd": ".",
-            "files": [],
-            "step_id": step_id,
-            "precondition": {
-                "path_not_exists": "webapp/package.json"
-            }
-        }
-        """
+    def apply(self, action: dict) -> InnerResult:
         if not isinstance(action, dict):
-            raise ValueError(f"Invalid action format: {action}")
+            return self._error("action must be dict")
 
-        #####Step 1.基础校验###########
         validation_error = self._validate_action(action)
-        print(f"[sandbox]validation_error {validation_error}")
         if validation_error:
-            return self.executor.runner._error_result(stderr = validation_error)
-        # ==================================================
-        # Step 2：Precondition 检查（新增）
-        # ==================================================
+            return self._error(validation_error)
+
         precondition_result = self._check_precondition(action)
         if precondition_result is not None:
-            print(f"[Sandbox] precondition skip: {precondition_result}")
-            
             return InnerResult(
-                returncode = 0,
-                stdout = precondition_result,
-                stderr =  ""
+                returncode=0,
+                stdout=precondition_result,
+                stderr="",
             )
-            
-        files = action.get("files", [])
-        command = action.get("command","")
-        cwd = action.get("cwd")
-        print(f"[sandbox] files {files}")
-        print(f"[sandbox] cmd {command}")
+
+        files = action.get("files") or []
+        command = (action.get("command") or "").strip()
+        cwd = action.get("cwd") or "."
+
+        print(f"[Sandbox] files={len(files)}")
+        print(f"[Sandbox] command={command}")
+        print(f"[Sandbox] cwd={cwd}")
 
         execution_log = []
-        has_error = False
         stdout_parts = []
         stderr_parts = []
+        returncode = 0
 
-        # Step 1：先创建文件
-        for file in files:
-            res = self.executor.execute_file(file)
+        # ==================================================
+        # Step 1：先写文件
+        # ==================================================
+        for file_item in files:
+            print(f"[Sandbox] file_item {file_item}")
+            res = self.executor.execute_file(file_item,cwd)
             execution_log.append(res)
+
             if not res.get("success", False):
-                has_error = True
-                stderr_parts.append(res.get("message", ""))
+                returncode = 1
+                stderr_parts.append(res.get("message", "write file failed"))
             else:
                 stdout_parts.append(res.get("message", ""))
 
-        print(f"[Sandbox] execute_file execution_log {execution_log}")
+        if returncode != 0:
+            return InnerResult(
+                returncode=returncode,
+                stdout="\n".join(filter(None, stdout_parts)),
+                stderr="\n".join(filter(None, stderr_parts)),
+            )
 
-        # Step 2：再执行命令
-        res = self.executor.execute_command(command,cwd)
-        execution_log.append(res)
-        stdout_parts.append(res.stdout)
-        if res.returncode != 0:
-            has_error = True
-            stderr_parts.append(res.stderr)
+        # ==================================================
+        # Step 2：如果 command 为空，说明只是写文件
+        # ==================================================
+        if not command:
+            return InnerResult(
+                returncode=0,
+                stdout="\n".join(filter(None, stdout_parts)) or "files written",
+                stderr="",
+            )
 
-        print(f"[Sandbox] execute_command execution_log {execution_log}")
+        # ==================================================
+        # Step 3：执行命令
+        # ==================================================
+        cmd_res = self.executor.execute_command(command, cwd)
+        execution_log.append(cmd_res)
 
-        # 统一返回 dict，供 _build_step_result 使用
-        return self.executor.runner._error_result(stdout ="\n".join(filter(None, stdout_parts)), 
-                                                  stderr ="\n".join(filter(None, stderr_parts)),
-                                                  returncode = res.returncode) 
-        
+        stdout_parts.append(getattr(cmd_res, "stdout", ""))
+        stderr = getattr(cmd_res, "stderr", "")
+        returncode = getattr(cmd_res, "returncode", 1)
+
+        if returncode != 0:
+            stderr_parts.append(stderr)
+
+        return InnerResult(
+            returncode=returncode,
+            stdout="\n".join(filter(None, stdout_parts)),
+            stderr="\n".join(filter(None, stderr_parts)),
+        )
+
+    def _validate_action(self, action):
+        if action.get("type") != "bash":
+            return f"Unsupported action type: {action.get('type')}"
+
+        files = action.get("files") or []
+        command = (action.get("command") or "").strip()
+
+        # 关键：允许只写文件
+        if not files and not command:
+            return "Missing command or files"
+
+        if not isinstance(files, list):
+            return "files must be list"
+
+        return None
+
     def _check_precondition(self, action):
-        """
-        前置条件检查
-
-        返回：
-            None -> 可以继续执行
-            str  -> 条件不满足，直接 skip
-        """
-
         precondition = action.get("precondition")
-
         if not precondition:
             return None
 
-        # ----------------------------------
-        # 规则 1：path_not_exists
-        # ----------------------------------
         if "path_not_exists" in precondition:
-            path = precondition["path_not_exists"]
-
+            path = self._resolve_path(precondition["path_not_exists"])
             if os.path.exists(path):
                 return f"Skip: path already exists -> {path}"
 
-        # ----------------------------------
-        # 规则 2：path_exists
-        # ----------------------------------
         if "path_exists" in precondition:
-            path = precondition["path_exists"]
-
+            path = self._resolve_path(precondition["path_exists"])
             if not os.path.exists(path):
                 return f"Skip: required path not found -> {path}"
 
-        # ----------------------------------
-        # 规则 3：file_contains
-        # ----------------------------------
         if "file_contains" in precondition:
             rule = precondition["file_contains"]
-
-            path = rule.get("path")
+            path = self._resolve_path(rule.get("path", ""))
             keyword = rule.get("keyword")
 
             if path and keyword and os.path.exists(path):
@@ -132,80 +138,58 @@ class Sandbox:
                     content = f.read()
 
                 if keyword in content:
-                    return (
-                        f"Skip: keyword already exists "
-                        f"'{keyword}' -> {path}"
-                    )
+                    return f"Skip: keyword already exists '{keyword}' -> {path}"
 
         return None
 
-    # ==================================================
-    # 参数校验
-    # ==================================================
+    def _resolve_path(self, path):
+        if not path:
+            return path
 
-    def _validate_action(self, action):
-        """
-        返回：
-            None -> 校验通过
-            str  -> 错误信息
-        """
+        normalized = path.replace("\\", "/")
 
-        if not isinstance(action, dict):
-            return "action must be dict"
+        if os.path.isabs(normalized):
+            return normalized
 
-        if action.get("type") != "bash":
-            return f"Unsupported action type: {action.get('type')}"
+        return os.path.normpath(os.path.join(".", normalized))
 
-        command = action.get("command")
+    def _error(self, message, returncode=1):
+        return InnerResult(
+            returncode=returncode,
+            stdout="",
+            stderr=message,
+        )
 
-        if not command:
-            return "Missing command"
-
-        return None
-    
     def get_workspace_tree(self):
-        """
-        获取当前 workspace 文件树
-
-        示例返回：
-
-        project/
-        ├── main.py
-        ├── agent/
-        │   ├── agent.py
-        │   └── planner.py
-        └── memory/
-            └── store.py
-        """
         root_dir = self.workspace_path
+
+        if not os.path.exists(root_dir):
+            return ""
+
         tree_lines = []
 
+        ignore_dirs = {
+            "__pycache__",
+            ".git",
+            "venv",
+            ".idea",
+            "node_modules",
+            "dist",
+            ".next",
+        }
+
         for root, dirs, files in os.walk(root_dir):
-            # 忽略无关目录
-            dirs[:] = [
-                d for d in dirs
-                if d not in {
-                    "__pycache__",
-                    ".git",
-                    "venv",
-                    ".idea",
-                    "node_modules"
-                }
-            ]
+            dirs[:] = [d for d in dirs if d not in ignore_dirs]
 
             level = root.replace(root_dir, "").count(os.sep)
             indent = "│   " * level
             folder_name = os.path.basename(root)
 
-            tree_lines.append(
-                f"{indent}├── {folder_name}/"
-            )
+            tree_lines.append(f"{indent}├── {folder_name}/")
 
             sub_indent = "│   " * (level + 1)
 
             for file in files:
-                tree_lines.append(
-                    f"{sub_indent}├── {file}"
-                )
+                tree_lines.append(f"{sub_indent}├── {file}")
 
         return "\n".join(tree_lines)

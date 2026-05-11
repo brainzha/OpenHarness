@@ -11,6 +11,7 @@ from harness.policy import PolicyEngine
 from dataclasses import dataclass, asdict
 from agent.resume import ResumeManager, ResumeStrategy,InnerResult
 from agent.resume.strategy import decide_resume_strategy
+from agent.execute_agent import ExecuteAgent
 from agent.resume import FileRegistry
 from runtime.compiler.graph_compiler import (
     GraphCompiler
@@ -56,9 +57,9 @@ class HarnessAgent:
         self.memory = memory
         self.agents_md = config.get("agents","")
          # LLM层
-        self.planner = Planner(model)
+        self.planner = Planner(model = model, config=config)
         self.action_planner = ActionPlanner(model)
-        
+        self.execute_agent = ExecuteAgent(model=model,agents_md=self.agents_md)
         # 状态管理
         self.state = AgentState()
         
@@ -72,7 +73,8 @@ class HarnessAgent:
         self.graph_compiler = GraphCompiler()
         # Runtime核心执行引擎（新增）
         self.runtime = ExecutionEngine(
-            model=self.model,
+            execute_agent=self.execute_agent,
+            resume_manager=resume_manager,
             graph_compiler=None,
             sandbox=self.sandbox,
             policy_engine=self.policy_engine
