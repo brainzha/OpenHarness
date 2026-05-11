@@ -44,6 +44,25 @@
 - 可重复生成
 
 ==================================================
+# CommandsRuntime Command Rules
+==================================================
+- command list 中每个元素必须是一条完整 shell 命令
+- 禁止把一条命令拆成 token list
+
+正确：
+"command": [
+  "npm install --prefix ./webapp --no-audit --no-fund"
+]
+
+错误：
+"command": [
+  "npm",
+  "install",
+  "--prefix",
+  "./webapp"
+]
+
+==================================================
 # Forbidden Commands
 ==================================================
 

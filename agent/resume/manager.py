@@ -194,7 +194,11 @@ class ResumeManager:
         """
         统一持久化入口
         """
-
+        print(
+            "[ResumeManager.save] "
+            f"full_plan nodes = "
+            f"{len(self.state.full_plan.get('data', []))}"
+        )
         if self.state is None:
             return
 
@@ -333,7 +337,6 @@ class ResumeManager:
         if not hasattr(self.state, "node_runtime"):
             print(f"[ResumeManager] not node_runtime")
             self.state.node_runtime = {}
-        print(f"[ResumeManager] { self.state}")
         if node_id not in self.state.node_runtime:
             self.state.node_runtime[node_id] = {
                 "status": "pending",

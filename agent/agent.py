@@ -61,11 +61,12 @@ class HarnessAgent:
         self.action_planner = ActionPlanner(model)
         self.execute_agent = ExecuteAgent(model=model,agents_md=self.agents_md)
         # 状态管理
-        self.state = AgentState()
+        if self.resume_manager is None:
+            self.resume_manager = ResumeManager()
+
+        # AgentState 不要新建，先从 resume_manager 拿
+        self.state = self.resume_manager.state
         
-        # Resume系统
-        self.resume_manager = ResumeManager()
-    
         # Policy系统
         self.policy_engine = PolicyEngine(config or {})
         
@@ -105,7 +106,7 @@ class HarnessAgent:
 
         print("\n========== HarnessAgent Start ==========")
         print(f"Session ID : {state.session_id}")
-        print(f"Goal       : {state.goal}")
+        # print(f"Goal       : {state.goal}")
         print(f"Status     : {state.status.value}")
         print("========================================\n")
 
@@ -125,6 +126,7 @@ class HarnessAgent:
             print(f"=================_prepare_plan =======================\n")
             full_plan = self._prepare_plan(goal = goal,
                                            decision = decision)
+            
             # 3. 编译graph
             print("=================graph_compiler=======================\n")
             graph = self.graph_compiler.compile(full_plan=full_plan)
@@ -199,7 +201,7 @@ class HarnessAgent:
         if not should_replan:
             print("[Planner] Reuse existing full_plan")
             return self.state.full_plan
-
+        self.state.node_runtime.clear()
         print("[Planner] Creating stable full_plan...")
 
         full_plan = self.planner.create_plan(goal)
@@ -217,7 +219,8 @@ class HarnessAgent:
         self.state.last_output = None
         self.state.last_error = None
         self.state.success = False
-
+        # print(f"[Agent] resume {self.resume_manager.state.full_plan}")
+        self.resume_manager.state = self.state
         self.resume_manager.save()
 
         return full_plan

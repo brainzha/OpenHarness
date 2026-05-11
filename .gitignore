@@ -1,4 +1,5 @@
 __pycache__/
 *.pyc
-webapp
+webapp/
+logs/*
 memory/snapshots

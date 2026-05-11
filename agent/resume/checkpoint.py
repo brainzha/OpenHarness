@@ -115,7 +115,7 @@ def save_checkpoint(
         "memory_snapshot": memory_snapshot or {},
         "metadata": extra_metadata or {},
     }
-    print("f[Checkpoint]  save_checkpoint ]")
+    print(f"[Checkpoint]  save_checkpoint  ")
     # 主 checkpoint
     _atomic_write(PROGRESS_FILE, payload)
 
