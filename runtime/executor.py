@@ -27,13 +27,13 @@ class NodeExecutor:
         print(f"[NodeExecutor] execute node={node_id}, executor={executor}")
 
         if executor == "shell":
-            return self._execute_shell(node)
+            result =  self._execute_shell(node)
 
         if executor == "test":
-            return self._execute_shell(node)
+            result =  self._execute_shell(node)
 
         if executor == "codegen":
-            return self._execute_codegen(node)
+            result =  self._execute_codegen(node)
 
         if executor == "noop":
             return {
@@ -41,12 +41,17 @@ class NodeExecutor:
                 "node_id": node_id,
                 "message": "noop",
             }
-
-        return {
-            "success": False,
-            "node_id": node_id,
-            "error": f"unknown executor: {executor}",
-        }
+        if result["success"]:
+            self.resume_manager.mark_node_completed(
+                node_id=node_id,
+                result_data=result,
+            )
+        else:
+            self.resume_manager.mark_node_failed(
+                node_id=node_id,
+                error=result.get("error"),
+            )
+        return result
 
     def _execute_shell(self, node):
         step = node.step

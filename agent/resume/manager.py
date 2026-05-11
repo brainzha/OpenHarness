@@ -430,7 +430,7 @@ class ResumeManager:
         if self.auto_checkpoint:
             self.save()
 
-    def mark_node_codegen_failed(
+    def mark_node_failed(
         self,
         node_id: str,
         error: str,
@@ -456,9 +456,10 @@ class ResumeManager:
         if self.auto_checkpoint:
             self.save()
 
-    def mark_node_codegen_completed(
+    def mark_node_completed(
         self,
         node_id: str,
+        result_data=None,
     ):
         if self.state is None:
             return
@@ -469,7 +470,13 @@ class ResumeManager:
         runtime["current_batch"] = []
         runtime["failed_files"] = []
         runtime["last_error"] = ""
+        runtime["result"] = result_data
         runtime["updated_at"] = self._now()
+
+        self.state.current_node = node_id
+        self.state.retry_count = 0
+        self.state.last_output = result_data
+        self.state.last_error = None
 
         if self.auto_checkpoint:
             self.save()
