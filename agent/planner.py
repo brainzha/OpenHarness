@@ -2,9 +2,9 @@ from typing import Dict, List, Any
 import json
 
 
-class Planner:
+class PlanAgent:
     """
-    Production-grade Planner
+    Production-grade PlannerAgent
 
     Goal
         ↓

@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional,List
 
 
 class ExecuteAgent:
@@ -175,7 +175,160 @@ codegen 阶段通常 commands 为空。
             max_tokens=max_tokens,
             temperature=temperature,
         )
+            
+    def generate_repair(
+        self,
+        ctx,
+        diagnosis,
+        plan,
+        workspace_tree: str = "",
+        file_context: str = "",
+        extra_rules: Optional[List[str]] = None,
+        ) -> Dict[str, Any]:
+        """
+        根据失败上下文生成修复补丁。
 
+        返回结构：
+        {
+          "files": [
+            {"path": "src/App.tsx", "content": "..."}
+          ],
+          "commands": [],
+          "summary": "..."
+        }
+        """
+
+        user_message = self.build_repair_prompt(
+            ctx=ctx,
+            diagnosis=diagnosis,
+            plan=plan,
+            workspace_tree=workspace_tree,
+            file_context=file_context,
+            extra_rules=extra_rules or [],
+        )
+        print(f"[ExecuteAgent] user_message {user_message}")
+        raw = self.generate(
+            user_message=user_message)
+        print(f"[ExecuteAgent] model complete {raw}")
+        return self._parse_json_response(raw)
+
+    def build_repair_prompt(
+        self,
+        ctx,
+        diagnosis,
+        plan,
+        workspace_tree: str = "",
+        file_context: str = "",
+        extra_rules: Optional[List[str]] = None,
+    ) -> str:
+        extra_rules = extra_rules or []
+
+        return f"""
+你是一个生产级 Coding Agent 的修复执行器。
+
+你的任务：
+根据失败日志和相关源码，生成最小修复补丁。
+
+核心原则：
+1. 只修复当前失败，不要重写整个项目。
+2. 优先修复 TypeScript / import / export / dependency / test 失败。
+3. 保持现有代码风格和目录结构。
+4. 不要修改与错误无关的文件。
+5. files 中必须返回完整文件内容，不要返回 diff。
+6. commands 只允许包含修复所必需的命令，例如 npm install xxx。
+7. 不要把验证命令放入 commands，例如不要返回 npm run build。
+8. 如果只需要改文件，commands 返回空数组。
+9. path 必须是相对项目根目录的路径，例如 src/App.tsx。
+10. 不要返回 ./webapp/src/App.tsx 或 webapp/src/App.tsx。
+11. 只输出 JSON，不要输出 Markdown，不要解释。
+
+额外规则：
+{json.dumps(extra_rules, ensure_ascii=False, indent=2)}
+
+失败上下文：
+{{
+  "node_id": {json.dumps(getattr(ctx, "node_id", ""), ensure_ascii=False)},
+  "cwd": {json.dumps(getattr(ctx, "cwd", ""), ensure_ascii=False)},
+  "command": {json.dumps(getattr(ctx, "command", ""), ensure_ascii=False)},
+  "returncode": {json.dumps(getattr(ctx, "returncode", None), ensure_ascii=False)}
+}}
+
+诊断结果：
+{{
+  "error_type": {json.dumps(getattr(diagnosis, "error_type", ""), ensure_ascii=False)},
+  "summary": {json.dumps(getattr(diagnosis, "summary", ""), ensure_ascii=False)},
+  "likely_files": {json.dumps(getattr(diagnosis, "likely_files", []), ensure_ascii=False)},
+  "hints": {json.dumps(getattr(diagnosis, "hints", []), ensure_ascii=False)}
+}}
+
+修复计划：
+{{
+  "strategy": {json.dumps(getattr(plan, "strategy", ""), ensure_ascii=False)},
+  "target_files": {json.dumps(getattr(plan, "target_files", []), ensure_ascii=False)},
+  "verify_commands": {json.dumps(getattr(plan, "verify_commands", []), ensure_ascii=False)},
+  "notes": {json.dumps(getattr(plan, "notes", []), ensure_ascii=False)}
+}}
+
+workspace_tree：
+{workspace_tree or "<empty>"}
+
+相关源码：
+{file_context or "<no related files>"}
+
+stdout：
+{getattr(ctx, "stdout", "") or ""}
+
+stderr：
+{getattr(ctx, "stderr", "") or ""}
+
+必须返回 JSON：
+{{
+  "files": [
+    {{
+      "path": "src/App.tsx",
+      "content": "完整文件内容"
+    }}
+  ],
+  "commands": [],
+  "summary": "本次修复摘要"
+}}
+""".strip()
+
+    def _parse_json_response(self, text: str) -> Dict[str, Any]:
+        if not isinstance(text, str):
+            raise TypeError("response must be string")
+
+        cleaned = text.strip()
+
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?", "", cleaned)
+            cleaned = re.sub(r"```$", "", cleaned).strip()
+
+        try:
+            result = json.loads(cleaned)
+        except json.JSONDecodeError:
+            start = cleaned.find("{")
+            end = cleaned.rfind("}")
+
+            if start == -1 or end == -1 or end <= start:
+                raise ValueError(f"invalid JSON response: {text}")
+
+            result = json.loads(cleaned[start:end + 1])
+
+        if not isinstance(result, dict):
+            raise ValueError("repair response must be dict")
+
+        result.setdefault("files", [])
+        result.setdefault("commands", [])
+        result.setdefault("summary", "")
+
+        if not isinstance(result["files"], list):
+            raise ValueError("repair response files must be list")
+
+        if not isinstance(result["commands"], list):
+            raise ValueError("repair response commands must be list")
+
+        return result
     def generate(
         self,
         user_message: str,

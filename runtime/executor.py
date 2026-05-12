@@ -1,24 +1,47 @@
 import json
 import re
-
-
+from typing import Any, Dict, Optional
+from runtime.repair import FailureContext, RepairLoop
 class NodeExecutor:
     """
     Runtime 层：执行单个 DAG Node。
 
     职责：
+    1. 执行 node actions
+    2. 捕获失败
+    3. 触发 RepairLoop
+    4. 修复成功后继续
     - shell/test: 转成 bash action，交给 Sandbox
     - codegen: 调 ExecuteAgent 生成 files/commands，再转成 Sandbox action
     - 不负责 prompt 构建
     - 不直接写文件
     """
 
-    def __init__(self, sandbox, execute_agent=None,resume_manager=None, codegen_batch_size=1):
+    def __init__(self, 
+                 sandbox, 
+                 execute_agent=None,
+                 resume_manager=None, 
+                 workspace_root: str = "./webapp",
+                 cwd: str = ".",
+                 codegen_batch_size=1,
+                 enable_repair: bool = True,
+                 max_repair_attempts: int = 2,
+                 
+        ):
         self.sandbox = sandbox
         self.execute_agent = execute_agent
         self.resume_manager = resume_manager
         self.codegen_batch_size = codegen_batch_size
-
+        self.enable_repair = enable_repair
+        self.repair_loop: Optional[RepairLoop] = None
+        self.cwd = cwd
+        if enable_repair and execute_agent is not None:
+            self.repair_loop = RepairLoop(
+                execute_agent=execute_agent,
+                sandbox=sandbox,
+                workspace_root=workspace_root,
+                max_attempts=max_repair_attempts,
+            )
     def execute(self, node):
         step = node.step
         node_id = step.get("id")
@@ -77,20 +100,50 @@ class NodeExecutor:
             res = self.sandbox.apply({
                 "type": "bash",
                 "command": command,
-                "cwd": ".",
+                "cwd": self.cwd,
                 "files": [],
             })
 
             result_dict = self._result_to_dict(res)
             results.append(result_dict)
+            print("[NodeExecutor] shell  stdout:")
+            print(result_dict.get("stdout", ""))
 
+            print("[NodeExecutor] shell stderr:")
+            print(result_dict.get("stderr", ""))
             if result_dict.get("returncode", 1) != 0:
-                return {
-                    "success": False,
-                    "node_id": node_id,
-                    "error": result_dict.get("stderr", "shell command failed"),
-                    "results": results,
-                }
+                repair_result = self._try_repair(
+                    node_id=node_id,
+                    command=command,
+                    cwd=self.cwd,
+                    result=result_dict,
+                    related_files=step.get("outputs", []),
+                )
+                if repair_result.get("success"):
+                    # retry_result = self._run_command(command=command, cwd=self.cwd)
+                    retry_result = self.sandbox.apply({
+                        "type": "bash",
+                        "command": command,
+                        "cwd": self.cwd,
+                        "files": [],
+                    })
+                    results.append(retry_result)
+
+                    if retry_result.get("returncode", 1) == 0:
+                        return {
+                            "success": True,
+                            "node_id": node_id,
+                            "message": "command repaired",
+                            "results": results,
+                            "repair": repair_result,
+                        }
+                else:
+                    return {
+                        "success": False,
+                        "node_id": node_id,
+                        "error": result_dict.get("stderr", "shell command failed"),
+                        "results": results,
+                    }
 
         return {
             "success": True,
@@ -142,7 +195,7 @@ class NodeExecutor:
 
         all_files = []
         all_results = []
-
+        all_commands = []
         for batch_index, batch_outputs in enumerate(batches):
             print(
                 f"[NodeExecutor] codegen node={node_id} "
@@ -196,7 +249,7 @@ class NodeExecutor:
 
             files = result.get("files", [])
             commands = result.get("commands", [])
-
+            all_commands.extend(commands)
             file_result = self._apply_files_action(
                 node_id=node_id,
                 files=files,
@@ -229,30 +282,52 @@ class NodeExecutor:
 
             all_files.extend(written_files)
             all_results.append(file_result)
-
-            command_result = self._apply_commands(
-                node_id=node_id,
-                commands=commands,
-            )
-
-            if not command_result["success"]:
-                return {
-                    "success": False,
-                    "node_id": node_id,
-                    "error": command_result.get("error", "commands failed"),
-                    "completed_files": all_files,
-                    "batch_outputs": batch_outputs,
-                    "command_result": command_result,
-                }
-
+        
         return {
             "success": True,
             "node_id": node_id,
             "files": all_files,
+            "commands": all_commands,
             "batch_count": len(batches),
             "results": all_results,
         }
         
+    def _try_repair(
+        self,
+        node_id: str,
+        command: str,
+        cwd: str,
+        result: Dict[str, Any],
+        related_files=None,
+    ) -> Dict[str, Any]:
+        if not self.repair_loop:
+            return {
+                "success": False,
+                "message": "repair disabled",
+            }
+
+        related_files = related_files or []
+
+        ctx = FailureContext(
+            node_id=node_id,
+            action={
+                "type": "bash",
+                "command": command,
+                "cwd": cwd,
+                "files": [],
+            },
+            command=command,
+            cwd=cwd,
+            stdout=result.get("stdout", ""),
+            stderr=result.get("stderr", ""),
+            returncode=result.get("returncode"),
+            files=[],
+            related_files=related_files,
+        )
+
+        print(f"[NodeExecutor] trying repair node={node_id}, command={command}, cwd = {cwd}")
+
+        return self.repair_loop.try_repair(ctx)
     def _filter_completed_outputs(self, outputs, completed_files):
         """
         过滤已经成功生成的文件，避免重复生成
@@ -284,20 +359,31 @@ class NodeExecutor:
             outputs[i:i + batch_size]
             for i in range(0, len(outputs), batch_size)
         ]
+        
+    def _resolve_workspace_path(self, path):
+        normalized = self._normalize_file_path(path)
 
+        workspace = self.workspace_root.replace("\\", "/").strip().rstrip("/")
+
+        if workspace.startswith("./"):
+            workspace = workspace[2:]
+
+        if normalized.startswith(workspace + "/"):
+            return normalized
+
+        return f"{workspace}/{normalized}"
+
+    def _extract_error(self, result):
+        stderr = result.get("stderr") or ""
+        stdout = result.get("stdout") or ""
+        message = result.get("message") or ""
+
+        return "\n".join(
+            part for part in [stderr, stdout, message]
+            if part
+        ) or "command failed"
+    
     def _apply_files_action(self, node_id, files):
-        """
-        将 codegen 返回的 files 转交给 Sandbox 写入。
-
-        兼容你当前 Sandbox.apply(action) 的结构：
-        {
-            "type": "bash",
-            "files": [...],
-            "command": "",
-            "cwd": "./webapp"
-        }
-        """
-
         if not files:
             return {
                 "success": True,
@@ -334,15 +420,15 @@ class NodeExecutor:
                 }
 
             normalized_files.append({
-                "path": self._normalize_file_path(path),
+                "path": self._resolve_workspace_path(path),
                 "content": content,
             })
-
+        print(f"[NodeExecutor] apply cwd {self.cwd}")
         res = self.sandbox.apply({
             "type": "bash",
             "files": normalized_files,
             "command": "",
-            "cwd": "./webapp",
+            "cwd": self.cwd,   # 注意：写文件时 cwd 固定用根目录
         })
 
         result_dict = self._result_to_dict(res)
@@ -351,7 +437,7 @@ class NodeExecutor:
             return {
                 "success": False,
                 "node_id": node_id,
-                "error": result_dict.get("stderr", "write files failed"),
+                "error": self._extract_error(result_dict),
                 "result": result_dict,
                 "files": [f["path"] for f in normalized_files],
             }
@@ -383,7 +469,7 @@ class NodeExecutor:
             res = self.sandbox.apply({
                 "type": "bash",
                 "command": command,
-                "cwd": ".",
+                "cwd": self.cwd,
                 "files": [],
             })
 

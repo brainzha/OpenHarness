@@ -1,8 +1,6 @@
 import os
 import subprocess
-from typing import Optional
-
-from agent.resume.agent_state import InnerResult
+from typing import Optional, Dict, Any
 
 
 class SandboxRunner:
@@ -14,7 +12,15 @@ class SandboxRunner:
     - 支持 cwd
     - 支持 timeout
     - 对 npm / pip 等耗时命令做非交互优化
-    - 返回 InnerResult
+
+    返回统一 dict：
+    {
+        "success": bool,
+        "returncode": int,
+        "stdout": str,
+        "stderr": str,
+        "message": str,
+    }
     """
 
     TIMEOUT_MAP = {
@@ -41,11 +47,11 @@ class SandboxRunner:
         self,
         command: str,
         cwd: Optional[str] = None,
-    ) -> InnerResult:
+    ) -> Dict[str, Any]:
 
         if not isinstance(command, str) or not command.strip():
-            return self._result(
-                stderr="Command must be non-empty string",
+            return self._error(
+                message="Command must be non-empty string",
                 returncode=1,
             )
 
@@ -71,25 +77,43 @@ class SandboxRunner:
                 env=env,
             )
 
-            return self._result(
-                stdout=(completed.stdout or "").strip(),
-                stderr=(completed.stderr or "").strip(),
-                returncode=completed.returncode,
-            )
+            stdout = (completed.stdout or "").strip()
+            stderr = (completed.stderr or "").strip()
+            returncode = completed.returncode
+
+            success = returncode == 0
+
+            return {
+                "success": success,
+                "returncode": returncode,
+                "stdout": stdout,
+                "stderr": stderr,
+                "message": (
+                    "command executed"
+                    if success
+                    else "command failed"
+                ),
+            }
 
         except subprocess.TimeoutExpired as exc:
-            return self._result(
-                stdout=(exc.stdout or "").strip()
+            stdout = (
+                (exc.stdout or "").strip()
                 if isinstance(exc.stdout, str)
-                else "",
+                else ""
+            )
+
+            return self._error(
+                stdout=stdout,
                 stderr=f"Command timeout after {timeout}s: {optimized_command}",
                 returncode=124,
+                message="command timeout",
             )
 
         except Exception as exc:
-            return self._result(
+            return self._error(
                 stderr=str(exc),
                 returncode=1,
+                message="command exception",
             )
 
     def _get_timeout(self, command: str) -> int:
@@ -111,7 +135,6 @@ class SandboxRunner:
 
         command = command.strip()
 
-        # npm create / npm init 容易卡交互，强制 yes + CI
         if (
             "npm create vite" in command
             or "npm init vite" in command
@@ -121,7 +144,6 @@ class SandboxRunner:
 
             command = self._prefix_env(command)
 
-        # npm install 提速
         if "npm install" in command:
             command = command.replace(
                 "npm install",
@@ -140,11 +162,6 @@ class SandboxRunner:
         return command
 
     def _prefix_env(self, command: str) -> str:
-        """
-        给命令加非交互环境变量。
-        注意：如果命令以 cd xxx && 开头，要加在真实命令前。
-        """
-
         prefix = (
             "CI=true "
             "npm_config_yes=true "
@@ -172,26 +189,32 @@ class SandboxRunner:
 
         return env
 
-    def _error_result(
+    def _success(
         self,
         stdout: str = "",
         stderr: str = "",
-        returncode: int = 1,
-    ) -> InnerResult:
-        return self._result(
-            stdout=stdout,
-            stderr=stderr,
-            returncode=returncode,
-        )
+        message: str = "success",
+        returncode: int = 0,
+    ) -> Dict[str, Any]:
+        return {
+            "success": True,
+            "returncode": returncode,
+            "stdout": stdout or "",
+            "stderr": stderr or "",
+            "message": message,
+        }
 
-    def _result(
+    def _error(
         self,
         stdout: str = "",
         stderr: str = "",
+        message: str = "error",
         returncode: int = 1,
-    ) -> InnerResult:
-        return InnerResult(
-            stdout=stdout,
-            stderr=stderr,
-            returncode=returncode,
-        )
+    ) -> Dict[str, Any]:
+        return {
+            "success": False,
+            "returncode": returncode,
+            "stdout": stdout or "",
+            "stderr": stderr or message or "",
+            "message": message,
+        }

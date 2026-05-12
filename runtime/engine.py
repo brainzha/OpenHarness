@@ -1,12 +1,30 @@
 # ============================================
 # runtime/engine.py
 # ============================================
-
+from dataclasses import dataclass
+from typing import Any, Dict, Optional, List
 from runtime.scheduler import DAGScheduler
 from runtime.executor import NodeExecutor
 from runtime.node import NodeStatus
-
+from runtime.graph import ExecutionGraph
+from dataclasses import (
+    dataclass,
+    field,
+    asdict,
+)
 from harness.policy import PolicyEngine
+@dataclass
+class ExecutionResult:
+    success: bool
+    status: str
+    graph: Any
+    completed_nodes: List[str]
+    failed_node: Optional[str] = None
+    error: Optional[str] = None
+    result: Optional[Dict[str, Any]] = None
+    def to_dict(self):
+        data = asdict(self)
+        return data
 
 
 class ExecutionEngine:
@@ -44,7 +62,7 @@ class ExecutionEngine:
         graph,
         progress_callback=None,
         context=None,
-    ):
+    )->ExecutionResult:
 
         context = context or {}
         print(f"[ExecutionEngine] {graph.describe()}")
@@ -91,7 +109,7 @@ class ExecutionEngine:
 
                     print(
                         f"\n"
-                        f"[Runtime] execute "
+                        f"[ExecutionEngine] execute "
                         f"node={node.id}\n"
                     )
 
@@ -157,7 +175,7 @@ class ExecutionEngine:
                     )
 
                     print(
-                        f"[Runtime] completed "
+                        f"[ExecutionEngine] completed "
                         f"{node.id}"
                     )
 
@@ -184,7 +202,7 @@ class ExecutionEngine:
                     }
 
                     print(
-                        f"[Runtime] failed "
+                        f"[ExecutorEngine] failed "
                         f"node={node.id}"
                     )
 
@@ -194,11 +212,28 @@ class ExecutionEngine:
                         progress_callback(
                             graph
                         )
-
-                    raise Exception(
-                        f"node execution failed\n"
-                        f"node={node.id}\n"
-                        f"error={e}"
-                    )
-
-        return graph
+                    failure = ExecutionResult(
+                            success=False,
+                            status="failed",
+                            graph=graph,
+                            completed_nodes=[
+                                n.id for n in graph.nodes.values()
+                                if n.status == NodeStatus.COMPLETED
+                            ],
+                            failed_node=node.id,
+                            error=str(e),
+                            result=node.result,
+                        )
+                    return failure
+                
+            
+        return  ExecutionResult(
+            success=True,
+            status="completed",
+            graph=graph,
+            completed_nodes=[
+                node.id
+                for node in graph.nodes.values()
+                if node.status == NodeStatus.COMPLETED
+            ],
+        )

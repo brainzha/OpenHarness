@@ -51,29 +51,6 @@ class AgentStatus(str, Enum):
 
 
 # =========================================================
-# INNER RESULT
-# =========================================================
-
-@dataclass
-class InnerResult:
-
-    stdout: str = ""
-
-    stderr: str = ""
-
-    returncode: int = 0
-
-    def to_dict(self):
-
-        return asdict(self)
-
-    @classmethod
-    def from_dict(cls, data):
-
-        return cls(**data)
-
-
-# =========================================================
 # NODE RESULT
 # =========================================================
 

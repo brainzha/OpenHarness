@@ -98,7 +98,7 @@ def decide_resume_strategy(
         )
 
     state = load_state_from_checkpoint()
-
+    
     if state is None:
         return ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
