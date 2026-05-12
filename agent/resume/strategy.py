@@ -37,7 +37,7 @@ class ResumeStrategy(Enum):
     FULL_RESUME = "full_resume"
     PARTIAL_REPLAN = "partial_replan"
     HARD_RESET = "hard_reset"
-
+    COMPLETED = "completed"
 
 @dataclass
 class ResumeDecision:
@@ -121,7 +121,7 @@ def decide_resume_strategy(
 
     if state.status == AgentStatus.COMPLETED:
         return ResumeDecision(
-            mode=ResumeStrategy.HARD_RESET,
+            mode=ResumeStrategy.COMPLETED,
             reason="Previous run already completed.",
             state=state,
         )
