@@ -1,10 +1,10 @@
 from typing import Dict, List, Any
 import json
+from agent.prompts.builders.plan_prompt import PlanPromptBuilder
 
-
-class Planner:
+class PlanAgent:
     """
-    Production-grade Planner
+    Production-grade PlannerAgent
 
     Goal
         ↓
@@ -21,11 +21,14 @@ class Planner:
     def __init__(self, model,config):
         self.model = model
         self.config = config
+        self.prompt_builder = PlanPromptBuilder(
+            agents_md=self.config.get("agents", "")
+        )
 
     def create_plan(self, goal: str):
 
-        system_prompt  = self.build_planner_system_prompt()
-        user_message = self.build_planner_user_message(goal)
+        system_prompt = self.prompt_builder.build_system_prompt()
+        user_message = self.prompt_builder.build_user_message(goal=goal)
         print(f"[Planner] planning goal:\n{goal}")
 
         llm_output = self.model.generate(

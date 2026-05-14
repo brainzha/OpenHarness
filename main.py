@@ -7,35 +7,21 @@ from agent.resume import ResumeManager
 from agent.resume import FileRegistry
 from agent.resume import DiffEngine,RestoreEngine
 from agent.resume import AgentStatus
+
+def load_goal(path: str) -> str:
+    with open(path, "r", encoding="utf-8") as f:
+        return f.read()
+    
+    
 def main():
     print("[BOOT] Starting Harness Agent...")
 
     # =========================================================
     # 0. Goal
     # =========================================================
-    goal = """\
-构建一个现代 Web 应用，技术栈：React 18 + TypeScript + Vite：
-
-功能需求：
-1. 用户认证（前端 mock：本地存储 token）
-2. CRUD：创建、查看、编辑、删除
-3. 按状态过滤（全部 / 未完成 / 已完成）
-4. 深色 / 浅色模式切换
-5. 拖拽排序（使用 HTML5 DnD API）
-6. 本地持久化（localStorage）
-
-UI 风格：
-- 极简设计，黑白主色调
-- 流畅的 CSS 过渡动画
-- 响应式布局（支持移动端）
-- 无障碍（ARIA 标签）
-
-代码规范：
-- TypeScript strict 模式
-- CSS Modules
-- 函数式组件 + Hooks
-- 每个组件配套测试文件
-"""
+    goal = load_goal(
+        "./goals/goal.md"
+    )
 
     # =========================================================
     # 1. Config + Resume

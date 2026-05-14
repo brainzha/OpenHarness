@@ -17,7 +17,7 @@ import os
 import time
 from pathlib import Path
 from typing import Dict, Optional
-
+from agent.resume.serialization import to_jsonable
 from .agent_state import AgentState
 
 
@@ -47,18 +47,19 @@ def _now() -> str:
     return time.strftime("%Y%m%d_%H%M%S")
 
 
-def _atomic_write(path: Path, data: Dict):
+def _atomic_write(path: Path, payload: Dict):
     """
     原子写入：
     先写入临时文件，再 os.replace 到目标文件。
     避免进程崩溃导致 progress.json 半写入损坏。
     """
+    safe_payload = to_jsonable(payload)
 
     tmp_path = path.with_suffix(path.suffix + ".tmp")
 
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(
-            data,
+            safe_payload,
             f,
             ensure_ascii=False,
             indent=2,

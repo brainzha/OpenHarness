@@ -23,7 +23,7 @@ class NodeExecutor:
                  resume_manager=None, 
                  workspace_root: str = "./webapp",
                  cwd: str = ".",
-                 codegen_batch_size=1,
+                 codegen_batch_size=5,
                  enable_repair: bool = True,
                  max_repair_attempts: int = 2,
                  

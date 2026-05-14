@@ -4,7 +4,7 @@ import json
 import os
 from typing import Any, Callable, Dict, Optional,List
 # 从不同的模块中导入所需的类
-from agent.planner import PlanAgent
+from agent.plan_agent import PlanAgent
 from agent.action_planner import ActionPlanner
 from agent.resume.agent_state import AgentState,AgentStatus
 from harness.policy import PolicyEngine
@@ -249,7 +249,7 @@ class HarnessAgent:
         self.resume_manager.state = state
 
         dirty = False
-
+        print(f"[Agent]_prepare_resume decision mode {decision.mode}")
         if decision.mode == ResumeStrategy.HARD_RESET:
             if state.current_node:
                 state.current_node = ""
