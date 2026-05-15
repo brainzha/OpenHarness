@@ -21,12 +21,16 @@ class FailureContext:
     stderr: str = ""
     returncode: Optional[int] = None
 
+    original_stdout: str = ""
+    original_stderr: str = ""
+
     files: List[Dict[str, Any]] = field(default_factory=list)
     related_files: List[str] = field(default_factory=list)
 
     attempt: int = 0
-
-
+    is_user_feedback: bool = False
+    feedback: str = ""
+    
 @dataclass
 class FailureDiagnosis:
     """

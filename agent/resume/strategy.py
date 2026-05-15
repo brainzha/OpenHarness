@@ -38,6 +38,8 @@ class ResumeStrategy(Enum):
     PARTIAL_REPLAN = "partial_replan"
     HARD_RESET = "hard_reset"
     COMPLETED = "completed"
+    REPAIR = "repair"
+    NOOP = "noop"
 
 @dataclass
 class ResumeDecision:
@@ -71,9 +73,9 @@ def decide_resume_strategy(
     - 不再使用 current_step / failed_steps
     - Runtime 自己根据 current_node / node_results 继续执行
     """
-
+    decision = None
     if mode == ResumeStrategy.HARD_RESET:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason="User requested hard reset.",
         )
@@ -81,7 +83,7 @@ def decide_resume_strategy(
     payload = load_checkpoint()
 
     if payload is None:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason="No checkpoint found, fresh start.",
         )
@@ -89,7 +91,7 @@ def decide_resume_strategy(
     age_seconds = _checkpoint_age(payload.get("saved_at", ""))
 
     if age_seconds is not None and age_seconds > MAX_CHECKPOINT_AGE_SECONDS:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason=(
                 f"Checkpoint too old "
@@ -100,27 +102,27 @@ def decide_resume_strategy(
     state = load_state_from_checkpoint()
     
     if state is None:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason="Checkpoint parse error.",
         )
 
     if goal and state.goal and goal.strip() != state.goal.strip():
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason=f"Goal changed: '{state.goal}' → '{goal}'.",
             state=state,
         )
 
     if not state.full_plan:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.HARD_RESET,
             reason="Checkpoint has no full_plan.",
             state=state,
         )
 
     if state.status == AgentStatus.COMPLETED:
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.COMPLETED,
             reason="Previous run already completed.",
             state=state,
@@ -145,7 +147,7 @@ def decide_resume_strategy(
 
     if failed_nodes > MAX_ACCEPTABLE_FAILURES:
         if progress_ratio < MIN_PROGRESS_RATIO:
-            return ResumeDecision(
+            decision = ResumeDecision(
                 mode=ResumeStrategy.HARD_RESET,
                 reason=(
                     f"Too many failed nodes ({failed_nodes}) "
@@ -154,7 +156,7 @@ def decide_resume_strategy(
                 state=state,
             )
 
-        return ResumeDecision(
+        decision = ResumeDecision(
             mode=ResumeStrategy.PARTIAL_REPLAN,
             reason=(
                 f"Too many failed nodes ({failed_nodes}), "
@@ -163,9 +165,12 @@ def decide_resume_strategy(
             state=state,
             resume_from_node=state.current_node,
         )
-
-    return ResumeDecision(
-        mode=ResumeStrategy.FULL_RESUME,
+    if completed_nodes == total_nodes:
+        mode = ResumeStrategy.NOOP
+    else:
+        mode = ResumeStrategy.FULL_RESUME
+    decision = ResumeDecision(
+        mode=mode,
         reason=(
             f"Checkpoint valid. "
             f"Completed nodes: {completed_nodes}/{total_nodes} "
@@ -174,6 +179,8 @@ def decide_resume_strategy(
         state=state,
         resume_from_node=state.current_node,
     )
+    print(f"[Strategey] reason {decision.reason} ")
+    return decision 
 
 
 # =========================================================
@@ -194,6 +201,7 @@ def _count_nodes_by_status(
     state: AgentState,
     status: NodeStatus,
 ) -> int:
+    # print(f"[Strategy] node_results {state.node_results}")
     return sum(
         1
         for result in state.node_results.values()

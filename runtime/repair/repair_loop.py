@@ -7,7 +7,7 @@ from .failure_context import FailureContext
 from .planner import RepairPlanner
 from .patcher import RepairPatcher
 from .verifier import RepairVerifier
-
+from .souce_context_collector import SourceContextCollector
 
 class RepairLoop:
     """
@@ -40,7 +40,9 @@ class RepairLoop:
             sandbox=sandbox,
             workspace_root=workspace_root)
         self.verifier = RepairVerifier(sandbox=sandbox)
-
+        self.source_collector = SourceContextCollector(
+            workspace_root=workspace_root,
+        )
     def try_repair(
         self,
         ctx: FailureContext,
@@ -54,7 +56,15 @@ class RepairLoop:
             diagnosis = self.diagnoser.diagnose(ctx)
             plan = self.planner.create_plan(ctx, diagnosis)
 
-            file_context = self._read_target_files(plan.target_files)
+            source_files = self.source_collector.collect_by_plan(plan)
+
+            print("[RepairLoop] collected file count =", len(source_files))
+            print("[RepairLoop] collected file paths =", list(source_files.keys()))
+
+            file_context = self.source_collector.format_context(source_files)
+
+            print("[RepairLoop] file_context length =", len(file_context))
+            print("[RepairLoop] file_context preview =", file_context[:1000])
             workspace_tree = self._get_workspace_tree()
 
             try:
@@ -156,35 +166,6 @@ class RepairLoop:
             "message": "repair failed",
         }
 
-    def _read_target_files(self, files):
-        blocks = []
-
-        for path in files:
-            safe_path = self._normalize_path(path)
-
-            abs_path = self._safe_join(
-                root=self.workspace_root,
-                path=safe_path,
-            )
-
-            if not abs_path:
-                continue
-
-            try:
-                with open(abs_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-            except FileNotFoundError:
-                content = "<missing>"
-            except IsADirectoryError:
-                continue
-            except UnicodeDecodeError:
-                content = "<binary file skipped>"
-
-            blocks.append(
-                f"\n--- FILE: {safe_path} ---\n{content}\n"
-            )
-
-        return "\n".join(blocks) if blocks else "<no related files found>"
 
     def _get_workspace_tree(self) -> str:
         if hasattr(self.sandbox, "get_workspace_tree"):

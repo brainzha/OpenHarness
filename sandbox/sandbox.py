@@ -24,9 +24,9 @@ class Sandbox:
     }
     """
 
-    def __init__(self, use_docker=False, workspace_path="./webapp"):
+    def __init__(self, use_docker=False, workspace_root="./webapp"):
         self.executor = ActionExecutor(use_docker)
-        self.workspace_path = workspace_path
+        self.workspace_root = workspace_root
 
     def apply(self, action: dict) -> Dict[str, Any]:
         if not isinstance(action, dict):
@@ -222,7 +222,7 @@ class Sandbox:
         }
 
     def get_workspace_tree(self):
-        root_dir = self.workspace_path
+        root_dir = self.workspace_root
 
         if not os.path.exists(root_dir):
             return ""

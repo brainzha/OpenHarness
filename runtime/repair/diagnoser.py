@@ -110,6 +110,35 @@ class FailureDiagnoser:
                 ],
                 confidence=0.75,
             )
+        if "Element type is invalid" in log:
+            return FailureDiagnosis(
+                error_type="react_element_type_invalid",
+                summary="React 组件为 undefined，通常是组件 import/export 不匹配，或父组件引用了未正确导出的子组件。",
+                likely_files=files,
+                hints=[
+                    "不要只修 stack trace 指向的文件",
+                    "优先检查 App.tsx 直接导入的组件",
+                    "继续检查子组件内部 import/export",
+                    "重点检查 default export 和 named import 是否混用",
+                ],
+                confidence=0.9,
+            )
+        if "TestingLibraryElementError" in log or "Unable to find an accessible element" in log:
+            if not files:
+                files = self._extract_test_files(log)
+
+            return FailureDiagnosis(
+                error_type="testing_library_query_failed",
+                summary="Testing Library 查询不到预期元素，可能是组件渲染状态、测试前置条件或可访问性属性不匹配。",
+                likely_files=files,
+                hints=[
+                    "优先读取失败测试文件",
+                    "读取被测试入口组件",
+                    "不要优先修改测试绕过问题",
+                    "检查组件是否按预期渲染目标元素",
+                ],
+                confidence=0.85,
+            )
 
         if "ReferenceError" in log:
             return FailureDiagnosis(
@@ -133,13 +162,43 @@ class FailureDiagnoser:
             ],
             confidence=0.4,
         )
+    def _extract_test_files(self, log: str) -> List[str]:
+        files = []
+
+        for m in re.finditer(r"(src/[A-Za-z0-9_\-./]+\.test\.(?:tsx|ts))", log):
+            path = m.group(1)
+            if path not in files:
+                files.append(path)
+
+        return files
 
     def _extract_files(self, log: str) -> List[str]:
         files = []
 
         for match in self.FILE_LINE_ERROR.finditer(log):
             path = match.group(1) or match.group(4)
-            if path and path not in files:
+            if not path:
+                continue
+
+            path = path.replace("\\", "/")
+
+            # 过滤 node_modules / ANSI 残片 / 数字
+            if "node_modules" in path:
+                continue
+            if path.isdigit():
+                continue
+            if "24m/" in path or "90m/" in path:
+                continue
+
+            # 只保留 src 下源码
+            idx = path.find("/src/")
+            if idx >= 0:
+                path = path[idx + 1:]  # src/App.tsx
+
+            if not path.startswith("src/"):
+                continue
+
+            if path not in files:
                 files.append(path)
 
         return files

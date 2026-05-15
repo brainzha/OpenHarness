@@ -116,7 +116,8 @@ class ResumeManager:
         # -------------------------------------------------
 
         if decision.mode in (
-
+            ResumeStrategy.NOOP,
+            
             ResumeStrategy.FULL_RESUME,
 
             ResumeStrategy.PARTIAL_REPLAN,

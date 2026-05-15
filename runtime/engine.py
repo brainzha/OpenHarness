@@ -7,6 +7,7 @@ from runtime.scheduler import DAGScheduler
 from runtime.executor import NodeExecutor
 from runtime.node import NodeStatus
 from runtime.graph import ExecutionGraph
+from agent.resume import NodeResult
 from dataclasses import (
     dataclass,
     field,
@@ -37,7 +38,7 @@ class ExecutionEngine:
         resume_manager=None,
         policy_engine=None,
     ):
-
+        self.resume_manager = resume_manager
         self.graph_compiler = (
             graph_compiler
         )
@@ -179,6 +180,10 @@ class ExecutionEngine:
                         f"{node.id}"
                     )
 
+                    self._record_node_result(
+                        node=node,
+                        result=result,
+                    )
                     # ==================================
                     # SAVE PROGRESS
                     # ==================================
@@ -224,9 +229,15 @@ class ExecutionEngine:
                             error=str(e),
                             result=node.result,
                         )
+                    node.status = NodeStatus.FAILED
+                    node.result = {"error": str(e)}
+
+                    self._record_node_result(
+                        node=node,
+                        result=node.result,
+                    )
                     return failure
                 
-            
         return  ExecutionResult(
             success=True,
             status="completed",
@@ -237,3 +248,35 @@ class ExecutionEngine:
                 if node.status == NodeStatus.COMPLETED
             ],
         )
+        
+    def _record_node_result(
+        self,
+        node,
+        result: Dict[str, Any],
+    ) -> None:
+        if not self.resume_manager or not self.resume_manager.state:
+            return
+
+        state = self.resume_manager.state
+
+        if state.node_results is None:
+            state.node_results = {}
+
+        node_result = NodeResult(
+            node_id=node.id,
+            status=node.status,
+            result=result,
+            error=getattr(node, "error", None),
+        )
+
+        state.node_results[node.id] = node_result
+        state.current_node = node.id
+
+        state.node_runtime[node.id] = {
+            "status": node.status.value
+            if hasattr(node.status, "value")
+            else str(node.status),
+            "error": getattr(node, "error", None),
+        }
+
+        self.resume_manager.save()

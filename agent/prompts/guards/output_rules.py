@@ -37,3 +37,23 @@ REPAIR_OUTPUT_RULES = [
     "files 中必须返回完整文件内容",
 ]
 
+STRICT_JSON_RULES = [
+    "只返回 JSON",
+    "不要返回 Markdown",
+    "不要使用 ```json",
+    "不要在 JSON 外输出任何内容",
+]
+
+NO_DIFF_RULES = [
+    "不要返回 diff",
+    "不要返回 patch",
+    "不要返回 unified diff",
+]
+
+NO_PLACEHOLDER_RULES = [
+    "不要返回 TODO",
+    "不要返回 placeholder",
+    "不要返回省略号",
+    "不要返回 'same as before'",
+    "content 必须是完整文件内容",
+]

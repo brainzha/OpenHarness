@@ -5,6 +5,7 @@ from agent.prompts.core.prompt_builder import PromptBuilder
 from agent.prompts.contracts.codegen_contract import CODEGEN_OUTPUT_CONTRACT
 from agent.prompts.guards.output_rules import CODEGEN_OUTPUT_RULES
 from agent.prompts.guards.command_rules import CODEGEN_COMMAND_RULES
+from agent.prompts.guards.codegen_rules import CODEGEN_FILE_RULES
 
 
 class ExecutePromptBuilder:
@@ -62,6 +63,7 @@ class ExecutePromptBuilder:
             .add_rules("Output Rules", CODEGEN_OUTPUT_RULES)
             .add_rules("Command Rules", CODEGEN_COMMAND_RULES)
             .add_section("Output Contract", CODEGEN_OUTPUT_CONTRACT)
+            .add_rules("File Rules",CODEGEN_FILE_RULES)
             .render()
         )
 

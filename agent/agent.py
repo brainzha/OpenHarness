@@ -6,13 +6,14 @@ from typing import Any, Callable, Dict, Optional,List
 # 从不同的模块中导入所需的类
 from agent.plan_agent import PlanAgent
 from agent.action_planner import ActionPlanner
-from agent.resume.agent_state import AgentState,AgentStatus
+from agent.resume import AgentState,AgentStatus
 from harness.policy import PolicyEngine
 from dataclasses import dataclass, asdict
 from agent.resume import ResumeManager, ResumeStrategy
 from agent.resume.strategy import decide_resume_strategy
 from agent.execute_agent import ExecuteAgent
 from agent.resume import FileRegistry
+from agent.repair_agent import RepairAgent
 from runtime.compiler.graph_compiler import (
     GraphCompiler
 )
@@ -47,11 +48,11 @@ class HarnessAgent:
         memory,
         resume_manager,
         file_registry,
-        workspace_path: str = "./workspace",
+        workspace_root: str = "./workspace",
         ):
         self.model = model
         self.sandbox = sandbox
-        self.workspace_path = workspace_path
+        self.workspace_root = workspace_root
         self.resume_manager = resume_manager
         self.file_registry = file_registry
         self.memory = memory
@@ -80,6 +81,8 @@ class HarnessAgent:
             sandbox=self.sandbox,
             policy_engine=self.policy_engine
         )
+        
+        
 
     # =====================================================
     # 对外主入口
@@ -88,9 +91,9 @@ class HarnessAgent:
             goal: str,
             resume_mode: ResumeStrategy = ResumeStrategy.AUTO,
         ) -> Dict[str, Any]:
-
+            
         state = self.resume_manager.load()
-
+        print(f"[Agent] resume mode {resume_mode}")
         if state is None:
             now = time.strftime("%Y-%m-%dT%H:%M:%S")
 
@@ -121,6 +124,14 @@ class HarnessAgent:
             self.state = state
             self.resume_manager.state = state
             print(f"[Agent]decision {decision.mode}")
+            if decision.mode == ResumeStrategy.NOOP:
+                return {
+                    "success": True,
+                    "session_id": state.session_id,
+                    "message": decision.reason,
+                    "state": state.to_dict(),
+                    "result": state.last_output,
+                }
             # 2. Stable Plan：已有 full_plan 则复用
             
             print(f"=================_prepare_plan =======================\n")
@@ -186,6 +197,247 @@ class HarnessAgent:
                 "state": state.to_dict(),
             }
     
+    def _run_feedback_repair(
+        self,
+        feedback: str,
+    ) -> Dict[str, Any]:
+        """
+        用户体验修复入口。
+
+        使用场景：
+        - 用户觉得 UI 不好看
+        - 用户觉得交互不符合预期
+        - 用户反馈某个功能体验不好
+        - 不需要重新 full_plan
+        - 不需要 HARD_RESET
+        """
+
+        state = self.resume_manager.load()
+
+        if state is None:
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+            state = AgentState(
+                goal=feedback,
+                session_id=str(uuid.uuid4()),
+                created_at=now,
+                updated_at=now,
+            )
+
+        self.state = state
+        self.resume_manager.state = state
+
+        print("\n========== Feedback Repair Start ==========")
+        print(f"Session ID : {state.session_id}")
+        print(f"Feedback   : {feedback}")
+        print("==========================================\n")
+
+        try:
+            state.status = AgentStatus.RUNNING
+            state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+            self.resume_manager.save()
+
+            repair_context = self._build_feedback_repair_context(
+                state=state,
+                feedback=feedback,
+            )
+
+            repair_action = self.execute_agent.generate_feedback_repair(
+                feedback=feedback,
+                context=repair_context,
+            )
+
+            if not repair_action:
+                raise RuntimeError("ExecuteAgent did not return feedback repair action")
+
+            print(f"[FeedbackRepair] action = {repair_action}")
+
+            result = self.sandbox.apply(repair_action)
+
+            normalized = self._normalize_repair_result(result)
+
+            if not normalized["success"]:
+                state.success = False
+                state.status = AgentStatus.FAILED
+                state.last_error = normalized["error"]
+                state.last_output = normalized
+                state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+                self.resume_manager.save()
+
+                return {
+                    "success": False,
+                    "session_id": state.session_id,
+                    "mode": "feedback_repair",
+                    "error": normalized["error"],
+                    "result": normalized,
+                    "state": state.to_dict(),
+                }
+
+            verify_result = self._verify_after_feedback_repair()
+
+            state.success = bool(verify_result.get("success", True))
+            state.status = (
+                AgentStatus.COMPLETED
+                if state.success
+                else AgentStatus.FAILED
+            )
+            state.last_output = {
+                "repair": normalized,
+                "verify": verify_result,
+            }
+            state.last_error = None if state.success else verify_result.get("error")
+            state.updated_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+            state.finished_at = state.updated_at
+
+            self.resume_manager.save()
+
+            return {
+                "success": state.success,
+                "session_id": state.session_id,
+                "mode": "feedback_repair",
+                "result": state.last_output,
+                "state": state.to_dict(),
+            }
+
+        except Exception as e:
+            now = time.strftime("%Y-%m-%dT%H:%M:%S")
+
+            state.success = False
+            state.status = AgentStatus.FAILED
+            state.last_error = str(e)
+            state.updated_at = now
+            state.finished_at = now
+
+            self.resume_manager.save()
+
+            print(f"\n[FeedbackRepair ERROR] {e}\n")
+
+            return {
+                "success": False,
+                "session_id": state.session_id,
+                "mode": "feedback_repair",
+                "error": str(e),
+                "state": state.to_dict(),
+            }
+            
+    def _build_feedback_repair_context(
+        self,
+        state: AgentState,
+        feedback: str,
+    ) -> Dict[str, Any]:
+        """
+        构造用户体验修复上下文。
+
+        这里不要重新 plan。
+        只给 ExecuteAgent 足够的信息，让它做小范围 UX patch。
+        """
+
+        recent_files = []
+
+        if self.file_registry:
+            try:
+                recent_files = self.file_registry.list_files()
+            except Exception:
+                recent_files = []
+
+        return {
+            "mode": "feedback_repair",
+            "feedback": feedback,
+            "goal": state.goal,
+            "session_id": state.session_id,
+            "workspace_root": self.workspace_root,
+            "last_output": state.last_output,
+            "last_error": state.last_error,
+            "recent_files": recent_files,
+            "constraints": [
+                "这是用户体验修复，不要重新创建项目",
+                "不要重新生成 full_plan",
+                "不要删除已有功能",
+                "优先修改 UI、样式、交互、文案、布局",
+                "保持现有 TypeScript 类型安全",
+                "保持已有组件 API 稳定",
+                "只修改必要文件",
+                "修复后需要能通过构建",
+            ],
+        }
+        
+    def _verify_after_feedback_repair(self) -> Dict[str, Any]:
+        """
+        用户体验修复后的验证。
+
+        先简单处理：
+        - 如果是前端项目，跑 npm build
+        - 后续可以改成从 state / project profile 中拿 verify command
+        """
+
+        command = "npm run build"
+        cwd = self.workspace_root
+
+        action = {
+            "type": "bash",
+            "command": command,
+            "cwd": cwd,
+        }
+
+        print(f"[FeedbackRepair] verify: {command} cwd={cwd}")
+
+        result = self.sandbox.apply(action)
+        normalized = self._normalize_repair_result(result)
+
+        return {
+            "success": normalized["success"],
+            "command": command,
+            "cwd": cwd,
+            "stdout": normalized.get("stdout", ""),
+            "stderr": normalized.get("stderr", ""),
+            "error": normalized.get("error", ""),
+        }
+    
+    def _normalize_repair_result(
+        self,
+        result: Any,
+    ) -> Dict[str, Any]:
+        """
+        兼容 Sandbox 返回 dict / InnerResult / 其他对象。
+        """
+
+        if result is None:
+            return {
+                "success": False,
+                "error": "Sandbox returned None",
+                "raw": None,
+            }
+
+        if isinstance(result, dict):
+            success = bool(
+                result.get("success")
+                or result.get("ok")
+                or result.get("returncode") == 0
+            )
+
+            return {
+                "success": success,
+                "stdout": result.get("stdout", ""),
+                "stderr": result.get("stderr", ""),
+                "error": result.get("error") or result.get("stderr") or "",
+                "raw": result,
+            }
+
+        if hasattr(result, "success"):
+            return {
+                "success": bool(result.success),
+                "stdout": getattr(result, "stdout", ""),
+                "stderr": getattr(result, "stderr", ""),
+                "error": getattr(result, "error", None)
+                or getattr(result, "stderr", ""),
+                "raw": result.to_dict() if hasattr(result, "to_dict") else str(result),
+            }
+
+        return {
+            "success": False,
+            "error": f"Unknown sandbox result type: {type(result)}",
+            "raw": str(result),
+        }
+    
     def _prepare_plan(
             self,
             goal: str,
@@ -204,7 +456,7 @@ class HarnessAgent:
             print("[Planner] Reuse existing full_plan")
             return self.state.full_plan
         self.state.node_runtime.clear()
-        print("[Planner] Creating stable full_plan...")
+        print(f"[Planner] Creating stable full_plan...")
 
         full_plan = self.planner.create_plan(goal)
 

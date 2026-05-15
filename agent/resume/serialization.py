@@ -3,7 +3,8 @@ from enum import Enum
 from typing import Any
 
 
-def to_jsonable(value: Any) -> Any:
+def to_jsonable(value: Any):
+
     if value is None:
         return None
 

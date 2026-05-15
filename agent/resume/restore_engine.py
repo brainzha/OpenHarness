@@ -44,9 +44,10 @@ class RestoreEngine:
             if os.path.exists(snapshot_path):
                 self._copy(snapshot_path, f)
 
-                print(f"[Restore] restored modified file: {f}")
+                #print(f"[Restore] restored modified file: {f}")
             else:
-                print(f"[Restore] missing snapshot for: {f}")
+                pass
+                #print(f"[Restore] missing snapshot for: {f}")
 
     def _handle_missing(self, step: int, files: list):
         """
@@ -58,9 +59,10 @@ class RestoreEngine:
 
             if os.path.exists(snapshot_path):
                 self._copy(snapshot_path, f)
-                print(f"[Restore] recovered missing file: {f}")
+                #print(f"[Restore] recovered missing file: {f}")
             else:
-                print(f"[Restore] cannot recover missing file: {f}")
+                pass
+                #print(f"[Restore] cannot recover missing file: {f}")
 
     # =========================================================
     # utils

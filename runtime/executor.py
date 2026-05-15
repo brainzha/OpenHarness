@@ -35,6 +35,7 @@ class NodeExecutor:
         self.enable_repair = enable_repair
         self.repair_loop: Optional[RepairLoop] = None
         self.cwd = cwd
+        self.workspace_root = workspace_root
         if enable_repair and execute_agent is not None:
             self.repair_loop = RepairLoop(
                 execute_agent=execute_agent,

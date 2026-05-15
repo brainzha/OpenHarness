@@ -75,7 +75,11 @@ class NodeResult:
 
         data = asdict(self)
 
-        data["status"] = self.status.value
+        data["status"] = (
+            self.status.value
+            if hasattr(self.status, "value")
+            else str(self.status)
+        )
 
         return data
 
